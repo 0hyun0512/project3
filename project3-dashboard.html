@@ -1,0 +1,456 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>시험장 탐지 시스템</title>
+  <style>
+:root {
+  color-scheme: dark;
+  --bg: #0d1514;
+  --surface: #152220;
+  --border: #2a3d38;
+  --muted: #a3b7af;
+  --text: #edf7ef;
+  --mint: #a9eebc;
+  --alert: #ffcb87;
+  font-family: system-ui, "Noto Sans KR", sans-serif;
+}
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+body { margin: 0; background: var(--bg); color: var(--text); }
+button, select {
+  font: inherit; color: inherit; background: #1d302a; border: 1px solid var(--border);
+  border-radius: 9px; padding: .65rem .85rem; cursor: pointer;
+}
+button:hover, select:hover { border-color: var(--mint); }
+button:disabled { opacity: .5; cursor: default; }
+a { color: inherit; text-decoration: none; }
+:focus-visible { outline: 2px solid var(--mint); outline-offset: 4px; }
+.top {
+  min-height: 68px; padding: .8rem max(1rem, calc((100% - 1220px) / 2));
+  border-bottom: 1px solid var(--border); display: flex; justify-content: space-between; align-items: center; gap: 1rem;
+}
+.brand, .mode { display: flex; gap: .7rem; align-items: center; }
+.brand { font-weight: 750; }
+.mark { width: 19px; height: 19px; border: 2px solid var(--mint); border-radius: 50%; position: relative; }
+.mark::after { content: ""; width: 5px; height: 5px; border-radius: 50%; background: var(--mint); position: absolute; inset: 5px; }
+#connection { color: var(--mint); white-space: nowrap; font-size: .87rem; }
+main { width: min(1220px, calc(100% - 2rem)); margin: auto; padding-bottom: 2rem; }
+nav { display: flex; gap: 1.4rem; border-bottom: 1px solid var(--border); }
+nav a { padding: 1rem .2rem; color: var(--muted); }
+nav a[aria-current="page"] { color: var(--mint); border-bottom: 2px solid var(--mint); }
+.heading { display: flex; align-items: center; justify-content: space-between; gap: .75rem; margin: 1.6rem 0 1rem; }
+h1, h2, p { margin: 0; }
+h1 { font-size: clamp(1.6rem, 4vw, 2.5rem); letter-spacing: -.055em; }
+h2 { font-size: 1.03rem; margin-bottom: .7rem; }
+#scan-state, #token { border: 1px solid var(--border); color: var(--muted); border-radius: 2rem; padding: .45rem .8rem; }
+#scan-state[data-state="running"], #scan-state[data-state="complete"] { color: var(--mint); }
+#scan-state[data-state="alert"], #scan-state[data-state="insufficient"] { color: var(--alert); border-color: var(--alert); }
+.layout { display: grid; grid-template-columns: minmax(0, 1fr) minmax(235px, .39fr); gap: 1rem; }
+.room, .summary, .panel, .metric, .board {
+  border: 1px solid var(--border); border-radius: 16px; background: var(--surface);
+}
+.room {
+  display: grid; justify-items: center; align-content: center; padding: clamp(1rem, 3vw, 2rem);
+  background-image: radial-gradient(#2a3d38 1px, transparent 1px); background-size: 19px 19px;
+}
+.front { width: 56%; text-align: center; padding: .65rem; background: #1d302a; border: 1px solid #3a5348; border-radius: 8px; color: var(--muted); }
+.seats {
+  width: 100%; max-width: 640px; display: grid; grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: clamp(.45rem, 1.5vw, 1rem); margin: 1.6rem 0;
+}
+.seat { min-width: 0; display: grid; place-items: center; gap: .35rem; padding: .7rem .15rem; min-height: clamp(55px, 8vw, 88px); background: #182a25; }
+.seat:nth-child(5n+3) { margin-left: .25rem; }
+.seat .desk { width: 48%; height: 13px; border: 1px solid currentColor; border-radius: 3px; opacity: .75; }
+.seat[aria-pressed="true"] { border: 2px solid var(--mint); }
+.seat[data-result="alert"] { color: var(--alert); background: #3c2c19; }
+.seat[data-result="complete"] { color: var(--mint); background: #223d30; }
+.seat[data-result="insufficient"] { color: var(--alert); border-style: dashed; }
+.legend { display: flex; flex-wrap: wrap; justify-content: center; gap: .9rem; color: var(--muted); font-size: .77rem; }
+.legend span { display: flex; align-items: center; gap: .35rem; }
+.legend i { display: inline-block; width: .65rem; height: .65rem; border: 1px solid var(--mint); border-radius: 3px; }
+.legend span:nth-child(2) i { background: var(--alert); border-color: var(--alert); }
+.legend span:nth-child(3) i { background: var(--mint); }
+.summary { display: flex; flex-direction: column; align-self: start; padding: 1.1rem; }
+.selected { display: flex; justify-content: space-between; align-items: center; color: var(--muted); }
+.selected strong { font-size: 2rem; color: var(--text); }
+.signals { margin: .8rem 0 1rem; }
+.signal { display: flex; justify-content: space-between; padding: .8rem 0; gap: .3rem; border-bottom: 1px solid var(--border); }
+.signal output { color: var(--muted); font-size: .92rem; }
+.signal output[data-status="hit"] { color: var(--alert); font-weight: 700; }
+.signal output[data-status="ok"] { color: var(--mint); }
+.summary label { color: var(--muted); font-size: .85rem; margin-bottom: .35rem; }
+.primary { background: var(--mint); color: #0d2216; font-weight: 800; margin-top: .75rem; width: 100%; }
+.metrics, .board-grid { display: grid; gap: .75rem; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); }
+.metric, .board, .panel { padding: 1rem; }
+.metric strong { color: var(--mint); float: right; }
+progress { width: 100%; accent-color: var(--mint); margin-top: .6rem; }
+.panel { margin-top: 1rem; }
+.panel p, .board p { color: var(--muted); overflow-wrap: anywhere; margin: .5rem 0; line-height: 1.55; }
+.table-wrap { overflow-x: auto; }
+table { width: 100%; border-collapse: collapse; white-space: nowrap; }
+th, td { padding: .6rem .7rem; text-align: left; border-bottom: 1px solid var(--border); }
+th { color: var(--muted); font-size: .85rem; }
+td, #events { font-family: ui-monospace, monospace; font-size: .85rem; }
+#events { max-height: 440px; overflow: auto; margin: 0; padding-left: 1.5rem; }
+#events li { padding: .35rem; overflow-wrap: anywhere; }
+@media (max-width: 720px) {
+  .layout { grid-template-columns: 1fr; }
+  .top { font-size: .82rem; }
+  .mode { gap: .35rem; }
+  nav { gap: .85rem; }
+  .seats { margin: 1rem 0; }
+}
+
+</style>
+</head>
+<body>
+  <header class="top">
+    <a class="brand" href="#classroom"><span class="mark" aria-hidden="true"></span> 시험장 탐지 시스템</a>
+    <div class="mode"><span id="connection" aria-live="polite">시뮬레이션</span><button id="connect">Zybo 연결</button></div>
+  </header>
+  <main>
+    <nav aria-label="화면">
+      <a href="#classroom" data-page="classroom">시험장</a>
+      <a href="#radio" data-page="radio">Wi-Fi · FreeRTOS</a>
+      <a href="#debug" data-page="debug">디버그</a>
+    </nav>
+    <section id="classroom" class="page">
+      <div class="heading"><h1>시험장</h1><span id="scan-state" role="status" data-state="idle">검사 대기</span></div>
+      <div class="layout">
+        <section class="room" aria-label="좌석 배치">
+          <div class="front">교탁</div>
+          <div id="seats" class="seats"></div>
+          <div class="legend"><span><i></i>선택</span><span><i></i>확인 필요</span><span><i></i>검사 완료</span></div>
+        </section>
+        <aside class="summary">
+          <div class="selected"><span>선택 좌석</span><strong id="seat-id">B2</strong></div>
+          <div class="signals" id="signals"></div>
+          <label id="scenario-label" for="scenario">시연 상황</label>
+          <select id="scenario"><option value="pen">일반 펜 · 기준 측정</option><option value="metal">금속 시료</option><option value="coil">유도 코일</option><option value="wifi">핫스팟 트래픽</option><option value="timeout">측정량 부족</option></select>
+          <button class="primary" id="start">검사 시작</button>
+        </aside>
+      </div>
+    </section>
+    <section id="radio" class="page" hidden>
+      <div class="heading"><h1>Wi-Fi · FreeRTOS</h1><span id="token">토큰 대기</span></div>
+      <div class="metrics" id="metrics"></div>
+      <div class="panel">
+        <h2>관측 패킷 헤더</h2>
+        <div class="table-wrap"><table>
+          <thead><tr><th>부팅 후 ms</th><th>프레임</th><th>송신 별칭</th><th>수신 별칭</th><th>BSSID 별칭</th><th>RSSI</th></tr></thead>
+          <tbody id="packets"></tbody>
+        </table></div>
+        <p id="packet-count">관측 0개 · 헤더 생략 0개</p>
+      </div>
+      <div class="panel">
+        <h2>작업 및 자원</h2>
+        <p>UNO 측정 2 · UART 1 / STM32 측정 3 · nRF 2 / ESP32 감시 6 / Zybo 토큰 3 · PC UART 2</p>
+        <p>STM32 ADC DMA 완료 알림 · SPI 뮤텍스 · 수집 버퍼 세마포어 · 제한 시간 타이머</p>
+        <p>우선순위는 보드별 설정값입니다. 유효 측정량이 낮은 센서에 다음 토큰을 배정합니다.</p>
+      </div>
+    </section>
+    <section id="debug" class="page" hidden>
+      <div class="heading"><h1>디버그</h1><button id="clear">기록 지우기</button></div>
+      <div class="board-grid" id="boards"></div>
+      <div class="panel"><h2>이벤트 로그</h2><ol id="events" aria-label="최근 이벤트"></ol></div>
+    </section>
+  </main>
+<script>
+"use strict";
+
+const byId = (id) => document.getElementById(id);
+const names = { metal: "금속", coil: "유도 코일", wifi: "Wi-Fi 활동" };
+const boardNames = { uno: "UNO · 금속", stm32: "STM32 · 검색봉", esp32: "ESP32 · Wi-Fi", zybo: "Zybo · 중앙 제어" };
+const target = 6;
+const seatResults = new Map();
+let seat = "B2";
+let state = "idle";
+let sensor = emptySensors();
+let port;
+let reader;
+let writer;
+let simulated = false;
+let pendingStart;
+let events = 0;
+let count = 0;
+let dropped = 0;
+
+function emptySensors() {
+  return Object.fromEntries(Object.keys(names).map((key) => [key, { n: 0, hit: false }]));
+}
+
+function go() {
+  const requested = location.hash.slice(1);
+  const page = ["classroom", "radio", "debug"].includes(requested) ? requested : "classroom";
+  document.querySelectorAll(".page").forEach((element) => { element.hidden = element.id !== page; });
+  document.querySelectorAll("nav a").forEach((link) => {
+    if (link.dataset.page === page) link.setAttribute("aria-current", "page");
+    else link.removeAttribute("aria-current");
+  });
+}
+
+function render() {
+  const anyHit = Object.values(sensor).some((item) => item.hit);
+  const badge = byId("scan-state");
+  badge.dataset.state = anyHit ? "alert" : state;
+  badge.textContent = anyHit ? (state === "insufficient" ? "확인 필요 · 측정 부족" : "확인 필요") : ({
+    idle: "검사 대기", running: "검사 중", complete: "검사 완료", insufficient: "측정 부족"
+  })[state];
+  byId("seat-id").textContent = seat;
+  byId("start").disabled = state === "running" || Boolean(pendingStart);
+  byId("connect").disabled = simulated || Boolean(pendingStart);
+  byId("scenario").disabled = state === "running";
+  byId("scenario").hidden = byId("scenario-label").hidden = Boolean(writer);
+  for (const key of Object.keys(names)) {
+    const { n, hit } = sensor[key];
+    const output = byId("signal-" + key);
+    output.dataset.status = hit ? "hit" : n >= target ? "ok" : "";
+    output.textContent = hit ? "신호 감지" : n >= target ? "특이 신호 없음" : n ? "측정 중" : "대기";
+    const progress = byId("progress-" + key);
+    progress.value = n;
+    byId("value-" + key).textContent = Math.round(n / target * 100) + "%";
+  }
+  byId("packet-count").textContent = `관측 ${count}개 · 헤더 생략 ${dropped}개`;
+  for (const button of byId("seats").children) {
+    const id = button.dataset.seat;
+    button.setAttribute("aria-pressed", id === seat);
+    const result = seatResults.get(id);
+    button.dataset.result = result ? result.status : "";
+    const status = { complete: "검사 완료", alert: "확인 필요", insufficient: "측정 부족" }[button.dataset.result];
+    button.setAttribute("aria-label", status ? `${id} ${status}` : id);
+    button.disabled = state === "running" || Boolean(pendingStart);
+  }
+}
+
+function log(board, message) {
+  if (boardNames[board]) byId("board-" + board).textContent = message;
+  const li = document.createElement("li");
+  li.textContent = `${new Date().toLocaleTimeString("ko-KR")} · ${boardNames[board] || board} · ${message}`;
+  byId("events").prepend(li);
+  if (++events > 120) { byId("events").lastChild.remove(); --events; }
+}
+
+function packet(data) {
+  const tr = byId("packets").insertRow(0);
+  for (const value of [data.ts, data.frame, data.tx, data.rx, data.bssid, data.rssi]) {
+    tr.insertCell().textContent = value != null ? value : "—";
+  }
+  if (byId("packets").rows.length > 60) byId("packets").deleteRow(-1);
+}
+
+function handle(data) {
+  if (!data || typeof data !== "object") return;
+  switch (data.kind) {
+    case "scan":
+      if (data.state === "running") {
+        clearTimeout(pendingStart);
+        pendingStart = undefined;
+        state = "running";
+        sensor = emptySensors();
+        seatResults.delete(seat);
+        count = dropped = 0;
+        byId("packets").replaceChildren();
+      } else if (state === "running" && ["complete", "insufficient"].includes(data.state)) {
+        state = data.state;
+        const status = Object.values(sensor).some((item) => item.hit) ? "alert" : state;
+        seatResults.set(seat, { state, status, sensor });
+        byId("token").textContent = "토큰 대기";
+      } else return;
+      log("zybo", `검사 ${state} · ${seat}`);
+      break;
+    case "sensor":
+    case "wifi": {
+      const key = data.kind === "wifi" ? "wifi" : data.sensor;
+      if (state !== "running" || !Object.hasOwn(names, key)) return;
+      const channel = sensor[key];
+      if (data.valid === true && Number.isInteger(data.n)) {
+        channel.n = Math.min(target, Math.max(channel.n, data.n));
+        channel.hit ||= data.hit === true;
+      }
+      if (key === "wifi") {
+        count += Math.max(0, Number(data.count) || 0);
+        dropped += Math.max(0, Number(data.dropped) || 0);
+      }
+      log({ wifi: "esp32", metal: "uno", coil: "stm32" }[key],
+          data.valid ? `${names[key]} · 유효 ${channel.n}/${target}${data.hit ? " · 신호 감지" : ""}${key === "coil" ? ` · FIR 에너지 ${data.energy ?? "—"}` : ""}` : "유효 응답 없음");
+      break;
+    }
+    case "packet":
+      if (state === "running") packet(data);
+      break;
+    case "token":
+      if (!Object.hasOwn(names, data.owner)) return;
+      byId("token").textContent = `${names[data.owner]} 토큰 · ${data.ms} ms`;
+      log("zybo", byId("token").textContent);
+      break;
+    case "debug":
+      if (Object.hasOwn(boardNames, data.board) && typeof data.message === "string") log(data.board, data.message);
+      break;
+    default:
+      return;
+  }
+  render();
+}
+
+async function simulate() {
+  const scenario = byId("scenario").value;
+  simulated = true;
+  handle({ kind: "scan", state: "running" });
+  const progress = { metal: 0, coil: 0, wifi: 0 };
+  for (let round = 0; round < target; round++) {
+    for (const key of ["wifi", "metal", "coil"]) {
+      handle({ kind: "token", owner: key, ms: key === "wifi" ? 300 : 425 });
+      await new Promise((resolve) => setTimeout(resolve, 155));
+      const valid = !(scenario === "timeout" && key === "coil");
+      const hit = scenario === key && round >= 1;
+      if (valid) progress[key]++;
+      if (key === "wifi") {
+        handle({ kind: "packet", frame: hit ? "데이터" : "관리", ts: round * 465 + 100, tx: "a1b2c3d4", rx: hit ? "11aa22bb" : "ffffffff", bssid: "a1b2c3d4", rssi: hit ? -38 : -67 });
+      }
+      handle({ kind: key === "wifi" ? "wifi" : "sensor", sensor: key, valid, n: progress[key],
+        hit, count: hit ? 22 : 1, dropped: hit ? 14 : 0, energy: hit ? 88490 : 480 });
+    }
+  }
+  if (scenario === "timeout") {
+    for (let retry = 0; retry < 2; retry++) {
+      handle({ kind: "token", owner: "coil", ms: 425 });
+      await new Promise((resolve) => setTimeout(resolve, 155));
+      handle({ kind: "sensor", sensor: "coil", valid: false });
+    }
+    log("stm32", "시뮬레이션 · ADC 응답 누락, 코일 토큰 재할당 후 시간 초과");
+  }
+  simulated = false;
+  handle({ kind: "scan", state: scenario === "timeout" ? "insufficient" : "complete" });
+}
+
+function resetResults() {
+  clearTimeout(pendingStart);
+  pendingStart = undefined;
+  seatResults.clear();
+  sensor = emptySensors();
+  state = "idle";
+  count = dropped = 0;
+  byId("packets").replaceChildren();
+  byId("token").textContent = "토큰 대기";
+  byId("clear").click();
+  render();
+}
+
+async function readSerial() {
+  const decoder = new TextDecoder();
+  let line = "";
+  let discard = false;
+  while (true) {
+    const { value, done } = await reader.read();
+    if (done) return;
+    for (const character of decoder.decode(value, { stream: true })) {
+      if (character === "\n") {
+        if (!discard && line.trim()) {
+          try { handle(JSON.parse(line)); }
+          catch { log("zybo", "NDJSON 파싱 실패"); }
+        }
+        line = "";
+        discard = false;
+      } else if (line.length === 512) {
+        line = "";
+        discard = true;
+      } else if (!discard) line += character;
+    }
+  }
+}
+
+async function connect() {
+  if (port) {
+    await reader?.cancel().catch(() => {});
+    return;
+  }
+  if (!navigator.serial) {
+    log("zybo", "Web Serial이 지원되는 데스크톱 Chrome 또는 Edge에서 여세요.");
+    byId("connection").textContent = "Web Serial 미지원";
+    return;
+  }
+  let selected;
+  try {
+    selected = await navigator.serial.requestPort();
+    await selected.open({ baudRate: 115200 });
+    port = selected;
+    writer = port.writable.getWriter();
+    reader = port.readable.getReader();
+    resetResults();
+    byId("connection").textContent = "실장 연결";
+    byId("connect").textContent = "연결 해제";
+    await readSerial();
+  } catch (error) {
+    if (error.name !== "NotFoundError") log("zybo", `USB UART 오류 · ${error.message}`);
+  } finally {
+    if (port && port === selected) {
+      reader?.releaseLock();
+      writer?.releaseLock();
+      await port.close().catch(() => {});
+      port = reader = writer = undefined;
+      resetResults();
+      log("zybo", "USB UART 연결 종료");
+      byId("connection").textContent = "시뮬레이션";
+      byId("connect").textContent = "Zybo 연결";
+    }
+  }
+}
+
+async function start() {
+  if (!writer) { await simulate(); return; }
+  try {
+    pendingStart = setTimeout(() => {
+      pendingStart = undefined;
+      log("zybo", "검사 시작 응답 없음 · USB UART 및 PS 펌웨어 확인");
+      render();
+    }, 2000);
+    render();
+    await writer.write(new Uint8Array([83]));
+  } catch (error) {
+    clearTimeout(pendingStart);
+    pendingStart = undefined;
+    log("zybo", `검사 요청 실패 · ${error.message}`);
+    render();
+  }
+}
+
+for (const row of "ABCD") {
+  for (let col = 1; col <= 5; ++col) {
+    const id = row + col;
+    const button = document.createElement("button");
+    button.className = "seat";
+    button.dataset.seat = id;
+    button.innerHTML = `<span class="desk" aria-hidden="true"></span><span>${id}</span>`;
+    button.addEventListener("click", () => {
+      seat = id;
+      const result = seatResults.get(id);
+      sensor = result?.sensor ?? emptySensors();
+      state = result?.state ?? "idle";
+      render();
+    });
+    byId("seats").append(button);
+  }
+}
+for (const [key, name] of Object.entries(names)) {
+  byId("signals").insertAdjacentHTML("beforeend", `<div class="signal"><span>${name}</span><output id="signal-${key}"></output></div>`);
+  byId("metrics").insertAdjacentHTML("beforeend", `<div class="metric"><label for="progress-${key}">${name}</label><strong id="value-${key}"></strong><progress id="progress-${key}" max="${target}"></progress></div>`);
+}
+for (const [key, name] of Object.entries(boardNames)) {
+  byId("boards").insertAdjacentHTML("beforeend", `<section class="board"><h2>${name}</h2><p id="board-${key}">이벤트 대기</p></section>`);
+}
+byId("start").addEventListener("click", start);
+byId("connect").addEventListener("click", connect);
+byId("clear").addEventListener("click", () => {
+  byId("events").replaceChildren();
+  events = 0;
+  Object.keys(boardNames).forEach((key) => { byId("board-" + key).textContent = "이벤트 대기"; });
+});
+window.addEventListener("hashchange", go);
+go();
+render();
+
+</script>
+</body>
+</html>
