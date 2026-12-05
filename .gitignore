@@ -1,0 +1,8 @@
+CODE/esp32/build/
+CODE/esp32/sdkconfig
+CODE/esp32/sdkconfig.old
+CODE/zybo/build-*/
+.Xil/
+vivado*.jou
+vivado*.log
+stm32-build/

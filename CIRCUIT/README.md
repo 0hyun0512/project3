@@ -1,0 +1,88 @@
+# 회로 연결과 핀 매핑
+
+검색봉의 UNO와 STM32는 UART 9600 8N1로 연결합니다. STM32와 Zybo에는 nRF24L01이 각각 하나 필요합니다. Zybo와 ESP32는 3.3 V UART 115200 8N1로 연결하며, 발표 PC에는 Zybo 온보드 USB UART/JTAG를 연결합니다. 유도장 송신과 수신에는 각각 코일과 증폭기가 필요합니다.
+
+```mermaid
+flowchart LR
+  phone["스마트폰 테스트 톤"] --> amp1["LM386 송신"] --> coil1["송신 코일"]
+  coil1 -. 교류 자기장 .-> coil2["수신 코일"]
+  coil2 --> amp2["LM386 수신 + 1.65 V 바이어스"] -->|PA0| stm["NUCLEO-F103RB"]
+  uno["UNO"] -->|D5| sw["로드 스위치 / MOSFET"] --> mds["MDS-60"]
+  mds -->|D2 감지 입력| uno
+  uno <-->|D8/D9 ↔ PA9/PA10 · UART 9600| stm
+  stm <-->|SPI1| nrf1["검색봉 nRF24L01"]
+  nrf1 <-->|2476 MHz| nrf2["본부 nRF24L01"]
+  nrf2 <-->|JC1/2/3/4/7| zybo["Zybo Z7 · PS/PL"]
+  esp["ESP32-C5"] <-->|GPIO6/7 ↔ JD2/1| zybo
+  zybo <-->|USB UART| pc["발표 PC"]
+```
+
+## Arduino UNO R3
+
+| UNO 핀 | 연결 | 기능 |
+| --- | --- | --- |
+| D2 | 보호·정규화된 MDS-60 감지 출력 | 감지 시 HIGH |
+| D5 | 100 Ω 직렬 → MOSFET 게이트 또는 로드 스위치 EN | HIGH에만 구동, 게이트/EN에 10 kΩ 풀다운 |
+| D8 RX | STM32 PA9 TX, 필요시 74AHCT1G125 버퍼 | 금속 토큰 명령 |
+| D9 TX | 1 kΩ 직렬 → STM32 PA10 RX, 그 점에서 2 kΩ → GND | 5 V UART를 약 3.33 V로 변환 |
+| GND | STM32 및 MDS 인터페이스 공통 | 기준 전위 |
+
+MDS-60의 전원 전압, OUT 핀의 전압·형식·활성 극성은 실제 모듈의 실크와 데이터시트로 확인한 뒤 출력은 무감지와 감지 상태에서 각각 실측합니다. 정격 EN이 있으면 레벨을 맞춰 사용하고, 없으면 전원 정격에 맞는 고측 로드 스위치로 제어합니다. 오픈컬렉터 출력에는 허용 전압의 풀업을, 5 V 초과·아날로그·활성 LOW 출력에는 대응 레벨 변환 또는 비교기/반전기를 적용합니다. OFF 때 OUT과 EN에서 역급전되지 않는지 확인합니다. 로직레벨 MOSFET은 실제 게이트 전압에서 Rds(on)이 명시된 소자를 사용합니다. 유도성 부하를 로우사이드로 직접 구동하는 경우에는 플라이백 보호를 적용합니다. 코드의 안정화 125 ms는 초기값이며 변경 시 STM32 UART·토큰 제한 및 Zybo 응답 대기도 함께 확인합니다.
+
+## NUCLEO-F103RB
+
+| STM32 보드 핀 | 연결 | 기능 |
+| --- | --- | --- |
+| PA0 / A0 | 수신 증폭기 후단 ADC 노드 | ADC1 IN0, TIM3 8 kHz, DMA1 CH1 |
+| PA5 / D13 | 검색봉 nRF SCK | SPI1 클록 |
+| PA6 / D12 | 검색봉 nRF MISO | SPI1 수신 |
+| PA7 / D11 | 검색봉 nRF MOSI | SPI1 송신 |
+| PB0 / A3 | 검색봉 nRF CE | 송수신 모드 |
+| PB1 / Morpho | 검색봉 nRF CSN | SPI 선택 |
+| PA9 / D8 | UNO D8 RX | USART1 TX |
+| PA10 / D2 | 변환된 UNO D9 TX | USART1 RX |
+| 3V3 / GND | 검색봉 nRF VCC / GND | 모듈 옆 100 nF + 10 µF |
+| GND | UNO 및 수신 증폭기 | 공통 기준 |
+
+송신은 스마트폰의 아날로그 오디오 한 채널 → LM386 입력 → DC 차단용 출력 커플링 → 47 Ω 직렬 저항 → 송신 코일입니다. 모듈의 출력 커패시터 유무와 정격을 먼저 확인하세요. 첫 시험은 낮은 출력의 1 kHz 톤으로 진행하고 전류·발열을 확인합니다.
+
+수신은 코일 → AC 결합 → LM386 → 1 µF AC 결합 → 4.7 kΩ 직렬 → PA0입니다. PA0을 10 kΩ 두 개로 3.3 V와 GND 사이에서 1.65 V에 바이어스하고 PA0에서 GND에 10 nF를 연결합니다. 외부 쇼트키 클램프를 쓰고, MCU에 연결하기 전 바이어스와 증폭기 최대 출력에서 ADC 노드가 0~3.3 V 범위인지 오실로스코프로 확인합니다. LM386 전원은 실제 모듈 정격을 따르고 수신 쪽 GND는 NUCLEO와 공유합니다. 코일과 기준 잡음을 실측해 STM32 RMS 및 Zybo FIR 에너지 임계값을 보정합니다.
+
+## ESP32-C5-DevKitC-1 N8R8
+
+| 보드 GPIO | 연결 | 기능 |
+| --- | --- | --- |
+| GPIO6 TX | Zybo JD2 | UART1 TX |
+| GPIO7 RX | Zybo JD1 | UART1 RX |
+| GND | Zybo JD5 또는 JD11 | UART 기준 |
+
+ESP32는 자체 USB 전원을 사용합니다. ESP-IDF 설정에서 팀의 시험 AP BSSID와 2.4 GHz 채널을 입력합니다. AP가 채널을 바꾸면 펌웨어 설정과 다시 맞춥니다.
+
+## Zybo Z7-10 / Z7-20
+
+| Pmod 물리 번호 | FPGA 패키지 핀 | 연결 |
+| --- | --- | --- |
+| JC1 | V15 | 본부 nRF SCK |
+| JC2 | W15 | 본부 nRF MOSI |
+| JC3 | T11 | 본부 nRF MISO |
+| JC4 | T10 | 본부 nRF CSN |
+| JC7 | W14 | 본부 nRF CE |
+| JC5 또는 JC11 | GND | 본부 nRF GND |
+| JC6 또는 JC12 | 3.3 V | 본부 nRF VCC |
+| JD1 | T14 | ESP32 GPIO7, Zybo TX |
+| JD2 | T15 | ESP32 GPIO6, Zybo RX |
+| JD5 또는 JD11 | GND | ESP32 GND |
+| USB UART/JTAG | PS UART1 MIO 48/49 | 발표 PC |
+
+nRF IRQ는 사용하지 않습니다. nRF 원모듈에 3.3 V를 공급하고 어댑터의 입력 정격은 별도로 확인합니다. PA/LNA형은 모듈 피크 전류를 감당하는 3.3 V 레귤레이터와 공통 GND를 사용합니다. 독립 USB 전원 레일은 서로 연결하지 않습니다.
+
+## 실장 검증 순서
+
+1. 각 보드 전원, 센서 출력 전압, UART 방향·레벨, nRF SPI 레지스터 응답을 확인합니다.
+2. 금속 토큰 동안 D5와 MDS 응답을 확인합니다. D5가 LOW인 코일 토큰에서 1 kHz 코일을 가까이 댔을 때만 에너지가 증가하는지 확인합니다.
+3. 시험 AP에서 준비한 트래픽으로 화면 2의 데이터 카운트와 RSSI 변화를 확인합니다. 일반 펜으로 거리와 기준값을 정합니다. 금속 펜촉도 센서에 반응할 수 있습니다.
+4. 전원을 끈 뒤 UART 또는 nRF 경로를 하나씩 분리하고, 재기동해 디버그 위치와 측정 부족 표시를 확인합니다.
+
+- [ST NUCLEO-F103RB](https://www.st.com/en/evaluation-tools/nucleo-f103rb.html)
+- [Digilent Zybo Z7 XDC](https://github.com/Digilent/digilent-xdc/blob/master/Zybo-Z7-Master.xdc)
+- [ESP32-C5-DevKitC-1 하드웨어 가이드](https://docs.espressif.com/projects/esp-dev-kits/en/latest/esp32c5/esp32-c5-devkitc-1/user_guide.html)

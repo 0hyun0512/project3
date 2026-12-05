@@ -1,0 +1,9 @@
+menu "Project 3 RF monitor"
+config PROJECT3_CHANNEL
+    int "Authorized 2.4 GHz hotspot channel"
+    range 1 13
+    default 6
+config PROJECT3_TEST_BSSID
+    string "Authorized test hotspot BSSID (aa:bb:cc:dd:ee:ff)"
+    default ""
+endmenu
