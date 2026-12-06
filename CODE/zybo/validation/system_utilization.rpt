@@ -1,0 +1,67 @@
+Copyright 1986-2022 Xilinx, Inc. All Rights Reserved. Copyright 2022-2026 Advanced Micro Devices, Inc. All Rights Reserved.
+---------------------------------------------------------------------------------------------------------------------------------------------
+| Tool Version : Vivado v.2026.1 (win64) Build 6511674 Tue Jun 16 11:02:23 MDT 2026
+| Date         : Sun Dec  6 17:19:46 2026
+| Host         : BOOK-75NH2LIE9B running 64-bit major release  (build 9200)
+| Command      : report_utilization -hierarchical -file C:/Temp/examshield_unified_hw_20261206/utilization.rpt
+| Design       : system_wrapper
+| Device       : xc7z020clg400-1
+| Speed File   : -1
+| Design State : Routed
+---------------------------------------------------------------------------------------------------------------------------------------------
+
+Utilization Design Information
+
+Table of Contents
+-----------------
+1. Utilization by Hierarchy
+
+1. Utilization by Hierarchy
+---------------------------
+
++--------------------------------------------------+---------------------------------------------------------------------------------------------------+------------+------------+---------+------+------+--------+--------+------------+
+|                     Instance                     |                                               Module                                              | Total LUTs | Logic LUTs | LUTRAMs | SRLs |  FFs | RAMB36 | RAMB18 | DSP Blocks |
++--------------------------------------------------+---------------------------------------------------------------------------------------------------+------------+------------+---------+------+------+--------+--------+------------+
+| system_wrapper                                   |                                                                                             (top) |        858 |        786 |       0 |   72 | 1277 |      0 |      0 |          4 |
+|   (system_wrapper)                               |                                                                                             (top) |          0 |          0 |       0 |    0 |    0 |      0 |      0 |          0 |
+|   system_i                                       |                                                                                            system |        858 |        786 |       0 |   72 | 1277 |      0 |      0 |          4 |
+|     radio_io                                     |                                                                                 system_radio_io_0 |         38 |         38 |       0 |    0 |   59 |      0 |      0 |          0 |
+|     coil_filter                                  |                                                                              system_coil_filter_0 |        102 |        102 |       0 |    0 |   81 |      0 |      0 |          4 |
+|       inst                                       |                                                                       system_coil_filter_0_filter |        102 |        102 |       0 |    0 |   81 |      0 |      0 |          3 |
+|     esp_uart                                     |                                                                                 system_esp_uart_0 |         88 |         78 |       0 |   10 |  109 |      0 |      0 |          0 |
+|       U0                                         |                                                                    system_esp_uart_0_axi_uartlite |         88 |         78 |       0 |   10 |  109 |      0 |      0 |          0 |
+|         UARTLITE_CORE_I                          |                                                                   system_esp_uart_0_uartlite_core |         59 |         49 |       0 |   10 |   83 |      0 |      0 |          0 |
+|           UARTLITE_RX_I                          |                                                                     system_esp_uart_0_uartlite_rx |         32 |         27 |       0 |    5 |   50 |      0 |      0 |          0 |
+|     fir_io                                       |                                                                                   system_fir_io_0 |        111 |        111 |       0 |    0 |  346 |      0 |      0 |          0 |
+|       U0                                         |                                                                          system_fir_io_0_axi_gpio |        111 |        111 |       0 |    0 |  346 |      0 |      0 |          0 |
+|         gpio_core_1                              |                                                                         system_fir_io_0_GPIO_Core |         34 |         34 |       0 |    0 |  254 |      0 |      0 |          0 |
+|           (gpio_core_1)                          |                                                                         system_fir_io_0_GPIO_Core |         34 |         34 |       0 |    0 |  126 |      0 |      0 |          0 |
+|           Dual.INPUT_DOUBLE_REGS5                |                                              system_fir_io_0_xpm_cdc_array_single__parameterized1 |          0 |          0 |       0 |    0 |  128 |      0 |      0 |          0 |
+|         AXI_LITE_IPIF_I                          |                                                                     system_fir_io_0_axi_lite_ipif |         77 |         77 |       0 |    0 |   58 |      0 |      0 |          0 |
+|           I_SLAVE_ATTACHMENT                     |                                                                  system_fir_io_0_slave_attachment |         77 |         77 |       0 |    0 |   58 |      0 |      0 |          0 |
+|             (I_SLAVE_ATTACHMENT)                 |                                                                  system_fir_io_0_slave_attachment |         17 |         17 |       0 |    0 |   52 |      0 |      0 |          0 |
+|             I_DECODER                            |                                                                   system_fir_io_0_address_decoder |         60 |         60 |       0 |    0 |    6 |      0 |      0 |          0 |
+|               (I_DECODER)                        |                                                                   system_fir_io_0_address_decoder |         58 |         58 |       0 |    0 |    6 |      0 |      0 |          0 |
+|     ps_axi_periph                                |                                                                            system_ps_axi_periph_0 |        506 |        445 |       0 |   61 |  649 |      0 |      0 |          0 |
+|       s00_couplers                               |                                                                          s00_couplers_imp_1IFC2JG |        388 |        327 |       0 |   61 |  534 |      0 |      0 |          0 |
+|         auto_pc                                  |                                                                system_ps_axi_periph_imp_auto_pc_0 |        388 |        327 |       0 |   61 |  534 |      0 |      0 |          0 |
+|           inst                                   |          system_ps_axi_periph_imp_auto_pc_0_axi_protocol_converter_v2_1_38_axi_protocol_converter |        388 |        327 |       0 |   61 |  534 |      0 |      0 |          0 |
+|             gen_axilite.gen_b2s_conv.axilite_b2s |                             system_ps_axi_periph_imp_auto_pc_0_axi_protocol_converter_v2_1_38_b2s |        388 |        327 |       0 |   61 |  534 |      0 |      0 |          0 |
+|               WR.aw_channel_0                    |                  system_ps_axi_periph_imp_auto_pc_0_axi_protocol_converter_v2_1_38_b2s_aw_channel |         76 |         76 |       0 |    0 |   86 |      0 |      0 |          0 |
+|                 cmd_translator_0                 |              system_ps_axi_periph_imp_auto_pc_0_axi_protocol_converter_v2_1_38_b2s_cmd_translator |         33 |         33 |       0 |    0 |   68 |      0 |      0 |          0 |
+|               RD.ar_channel_0                    |                  system_ps_axi_periph_imp_auto_pc_0_axi_protocol_converter_v2_1_38_b2s_ar_channel |         65 |         65 |       0 |    0 |   82 |      0 |      0 |          0 |
+|                 cmd_translator_0                 |            system_ps_axi_periph_imp_auto_pc_0_axi_protocol_converter_v2_1_38_b2s_cmd_translator_1 |         33 |         33 |       0 |    0 |   68 |      0 |      0 |          0 |
+|               RD.r_channel_0                     |                   system_ps_axi_periph_imp_auto_pc_0_axi_protocol_converter_v2_1_38_b2s_r_channel |         61 |         14 |       0 |   47 |   24 |      0 |      0 |          0 |
+|               SI_REG                             |                  system_ps_axi_periph_imp_auto_pc_0_axi_register_slice_v2_1_37_axi_register_slice |        155 |        155 |       0 |    0 |  324 |      0 |      0 |          0 |
+|                 ar.ar_pipe                       |                 system_ps_axi_periph_imp_auto_pc_0_axi_register_slice_v2_1_37_axic_register_slice |         57 |         57 |       0 |    0 |   98 |      0 |      0 |          0 |
+|                 aw.aw_pipe                       |               system_ps_axi_periph_imp_auto_pc_0_axi_register_slice_v2_1_37_axic_register_slice_0 |         61 |         61 |       0 |    0 |  100 |      0 |      0 |          0 |
+|                 r.r_pipe                         | system_ps_axi_periph_imp_auto_pc_0_axi_register_slice_v2_1_37_axic_register_slice__parameterized2 |         27 |         27 |       0 |    0 |   96 |      0 |      0 |          0 |
+|       xbar                                       |                                                                   system_ps_axi_periph_imp_xbar_0 |        118 |        118 |       0 |    0 |  115 |      0 |      0 |          0 |
+|         inst                                     |                                 system_ps_axi_periph_imp_xbar_0_axi_crossbar_v2_1_39_axi_crossbar |        118 |        118 |       0 |    0 |  115 |      0 |      0 |          0 |
+|           gen_sasd.crossbar_sasd_0               |                                system_ps_axi_periph_imp_xbar_0_axi_crossbar_v2_1_39_crossbar_sasd |        118 |        118 |       0 |    0 |  115 |      0 |      0 |          0 |
+|             reg_slice_r                          |                    system_ps_axi_periph_imp_xbar_0_axi_register_slice_v2_1_37_axic_register_slice |         48 |         48 |       0 |    0 |   74 |      0 |      0 |          0 |
+|             addr_arbiter_inst                    |                            system_ps_axi_periph_imp_xbar_0_axi_crossbar_v2_1_39_addr_arbiter_sasd |         57 |         57 |       0 |    0 |   25 |      0 |      0 |          0 |
++--------------------------------------------------+---------------------------------------------------------------------------------------------------+------------+------------+---------+------+------+--------+--------+------------+
+* Note: The sum of lower-level cells may be larger than their parent cells total, due to cross-hierarchy LUT combining
+
+

@@ -1,6 +1,6 @@
 # 수행한 검증 (2026-12-06)
 
-코드는 별도 폴더에 작성했고 보드에 업로드하거나 원격 GitHub에 쓰지 않았다.
+CODE/zybo에 통합한 코드의 검증 기록이다. 실물 보드에는 업로드하지 않았다.
 
 | 항목 | 결과 / 범위 |
 |---|---|
@@ -13,7 +13,7 @@
 | PS 호스트 단위 테스트 | MSVC /W4 /WX: 기존 rf_done, 새 AP/BA/air_us, 키 순서/공백, 잘못된 필드·ID·정수 범위·중복 키·JSON 절단, 기준값/연속 증가/주기/누락/분 인덱스 검증 통과 |
 | PS 전체 C 구문/API | Clang ARM Cortex-A9 타깃, 설치된 Xilinx/FreeRTOS 실제 헤더로 -Wall -Wextra -Werror 통과. xparameters/FreeRTOSConfig는 테스트용 설정이며 링크/실제 BSP 검증 아님 |
 | Vitis 실제 BSP 생성·앱 링크 | 미수행. 생성된 최종 XSA 및 보드용 BSP로 학교에서 수행 필요 |
-| 전체 설계 비트스트림/배치배선 타이밍 | 미수행. 별도 build_bitstream.tcl 제공 |
+| 전체 설계 비트스트림/XSA | Vivado 2026.1 Z7-20 전체 합성·배치배선·비트스트림 및 project3.xsa 생성 성공. 내부 제약 경로 setup WNS +3.026ns, hold +0.027ns, failing endpoints 0 |
 | 실물 UART/nRF/코일/DDR 장시간 시험 | 미수행 |
 
 ## 남아 있는 하드웨어 경고
@@ -35,7 +35,13 @@ OOC 타이밍은 HD.CLK_SRC 미지정에 대한 일반 경고가 있다. 최종 
 
 ## 재검증 예시
 
-- Windows Developer Command Prompt, tests 폴더: `cl /nologo /W4 /WX /std:c11 /I../software test_wifi_trend.c ../software/wifi_trend.c /Fe:test_wifi_trend.exe`, 이어서 실행.
-- `python test_filter.py tb_filter.v` → `xvlog ../hardware/filter.v tb_filter.v` → `xelab tb_filter -s filter_test` → `xsim filter_test -runall`.
+- Windows Developer Command Prompt, tests 폴더: `cl /nologo /W4 /WX /std:c11 /I.. test_wifi_trend.c ../wifi_trend.c /Fe:test_wifi_trend.exe`, 이어서 실행.
+- `python test_filter.py tb_filter.v` → `xvlog ../filter.v tb_filter.v` → `xelab tb_filter -s filter_test` → `xsim filter_test -runall`.
 - `vivado -mode batch -source synth_filter.tcl` (tests 폴더 기준).
 - `python check_ps_syntax.py C:/Temp/examshield_syntax` (로컬 설치 경로 의존. 테스트 설정을 실제 BSP에 복사하지 말 것).
+
+통합 변경: PS 및 하드웨어 파일은 CODE/zybo, 공통 헤더는 CODE/common을 사용한다. build.tcl의 기본 동작은 전체 빌드이며 design 인자는 블록 생성 및 검증만 수행한다.
+
+통합 경로에서 PS ARM 구문/API 검사와 AP JSON·추세 호스트 테스트를 다시 실행해 통과했다. 필터와 핀 배정은 변경하지 않았다. 최종 Vitis 링크 및 실물 시험은 여전히 미수행이다.
+
+전체 구현의 timing_summary에는 no_input_delay 2개와 no_output_delay 5개가 남아 있다. UART/nRF 외부 인터페이스의 지연 조건이 완전히 기술된 것은 아니므로 내부 타이밍 통과를 보드 간 타이밍 보증으로 해석하지 않는다. validation/system_timing_50mhz.rpt 및 system_utilization.rpt에 실제 전체 구현 보고서를 포함했다.

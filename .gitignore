@@ -6,3 +6,4 @@ CODE/zybo/build-*/
 vivado*.jou
 vivado*.log
 stm32-build/
+CODE/zybo/tests/.build/

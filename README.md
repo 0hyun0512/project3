@@ -42,21 +42,23 @@ ESP-IDF 5.5.2의 C5 툴체인을 활성화한 뒤 CODE/esp32에서 실행합니�
 
 ### Zybo Z7
 
-1. Vivado와 동일 릴리스의 Vitis, Digilent 보드 파일을 준비합니다. Vivado에서 아래 명령을 실행합니다. Z7-20은 마지막 인자를 20으로 바꿉니다.
+Zybo 코드는 **[CODE/zybo](CODE/zybo/README.md)** 한 곳만 사용합니다. main.c는 시험 전체 Wi-Fi 분석 버전으로 교체했고, build.tcl도 그 코드에 맞는 UART 인터럽트 및 PL 50MHz 설정으로 갱신했습니다. 기존 필터/물리 핀 배정은 유지합니다.
 
-       vivado -mode batch -source CODE/zybo/build.tcl -tclargs 10
+    vivado -mode batch -source CODE/zybo/build.tcl -tclargs 20
 
-2. CODE/zybo/build-10/project3.xsa 또는 Z7-20의 XSA를 가져와 Vitis 플랫폼을 생성합니다. Cortex-A9 코어 0의 freertos10_xilinx 도메인, PS UART1 115200, 1 kHz RTOS tick, 소프트웨어 타이머를 설정합니다. BSP heap은 최소 48 KiB로 잡습니다.
-3. 앱 프로젝트에 CODE/zybo/main.c를 추가합니다. 파일을 복사한다면 상대 경로 ../common에 radio.h와 protocol.h도 배치합니다. XSA의 비트스트림을 내려보내고 PS 애플리케이션을 JTAG으로 실행합니다. PC가 UART로 S를 보내면 검사가 시작됩니다.
+Z7-10은 10을 사용합니다. 결과 XSA는 CODE/zybo/build-20/project3.xsa입니다. 이전 XSA에는 UART IRQ 연결이 없어 사용할 수 없습니다. 새 XSA로 Vitis 플랫폼을 다시 생성하거나 갱신해야 합니다.
 
-## 토큰 및 데이터 연결
+Vitis에는 main.c 하나만이 아니라 wifi_trend.c/.h, app_config.h 및 CODE/common 헤더도 포함합니다. FreeRTOS tick 1kHz, heap 최소 256KiB, 수학 라이브러리 m, DDR 배치 등 전체 설정은 [Zybo 안내](CODE/zybo/README.md)에 있습니다.
 
-Zybo는 ESP32의 Wi-Fi 차례와 nRF 송수신 구간을 분리합니다. ESP32는 W와 1바이트 번호를 받으면 기다리지 않고 최근 300 ms 결과(packet 최대 8줄, 핫스팟별 ap 줄, 같은 번호의 rf_done)를 바로 보냅니다. 종료 응답이 누락되면 Zybo는 nRF를 쉬게 하고 감시 토큰을 다시 요청합니다. STM32는 금속 구동이 끝난 뒤에 코일 ADC를 엽니다. Zybo는 nRF 프레임의 검사·요청 번호가 일치하는 응답만 받습니다. Zybo PL은 8 kHz 샘플의 FIR 대역 통과 및 제곱 에너지를 계산합니다.
+## 현재 데이터 흐름과 운용
 
-측정 진행률은 유효 결과 수 ÷ 목표 6회입니다. 진행률이 부족한 자원에는 토큰을 다시 배정하고, 검사 제한 시간 20초를 넘기면 측정 부족으로 종료합니다. FreeRTOS 우선순위, 큐, SPI 뮤텍스, 카운팅 세마포어, 이벤트 그룹, STM32 ADC DMA 알림, 소프트웨어 타이머를 사용합니다.
+- ESP32는 연속 관측하고 Zybo 요청에 최근 약 300ms의 packet/ap/rf_done JSON을 응답합니다.
+- PS는 AP별 기준 대비 변화, 후보 주기, 분별 통계를 기록합니다. channel/bytes 등 미제공 값은 null/TODO입니다.
+- STM32/UNO는 기존 nRF 프로토콜과 금속/코일 선택 규칙을 유지합니다. PL은 3개 병렬 FIR 및 게이트 에너지를 계산합니다.
+- PC UART 115200 8N1에서 S=시험 시작, E=종료 및 요약, D=종료 후 요약 재출력입니다. 기본 시험 시간은 120분입니다.
+- 새 PS의 출력은 ready/exam/wifi_trend/wifi_minute/exam_summary/sensor/debug입니다. 기존 DASHBOARD는 이전 20초 scan/token/wifi 형식용이므로 새 이벤트의 화면 연동은 별도로 필요합니다. 현재 검증은 시리얼 터미널에서 수행합니다.
+- 연속 ESP 관측과 nRF의 동시 사용은 RF 간섭 시험이 필요합니다. rf_done을 수신 중단 신호로 해석하지 않습니다.
 
-PC UART는 한 줄에 JSON 객체 하나를 전송합니다. scan, token, sensor, packet, wifi, debug 이벤트를 지원합니다. 아래는 두 번째 유효 코일 측정에서 신호가 감지된 예입니다.
+## 검증 상태
 
-    {"kind":"sensor","sensor":"coil","valid":true,"hit":true,"n":2,"energy":88490}
-
-센서와 코일 및 Wi-Fi 감지 임계값은 실측으로 보정합니다. ESP32 단독 실측에서는 데이터 프레임 수가 통신 중에도 거의 0이었고, 팀 핫스팟 관련 전체 프레임 수(`count`)와 Block Ack 수(`ba`)로 통신 여부가 갈렸습니다. 실측값은 [CODE/esp32/README.md](CODE/esp32/README.md)에 있습니다.
+[검증 기록](CODE/zybo/VALIDATION.md)에 필터 XSIM 424입력, PS 파서/분석 테스트, ARM 구문 검사, 블록 연결 및 50MHz 필터 OOC 합성 타이밍 결과를 기록했습니다. 전체 Z7-20 배치배선·비트스트림·XSA 생성도 통과했습니다. 실제 Vitis BSP/앱 링크, 외부 I/O 지연 조건 보완 및 실물 통합 검증은 남아 있습니다. 보드 프리셋 DDR 경고도 기록했습니다.

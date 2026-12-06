@@ -5,7 +5,7 @@
 #define FILTER_IO_BASE 0x41210000u
 #define ESP_UART_BASE 0x40600000u
 #define PC_UART_BASE 0xE0001000u
-/* IRQ_F2P[0] -> GIC SPI 61, as wired by hardware/create_design.tcl. */
+/* IRQ_F2P[0] -> GIC SPI 61, as wired by build.tcl. */
 #define ESP_UART_IRQ_ID 61u
 #define GIC_DISTRIBUTOR_BASE 0xF8F01000u
 #define WIFI_POLL_MS 300u

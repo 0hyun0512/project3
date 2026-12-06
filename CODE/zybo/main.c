@@ -1,257 +1,359 @@
+/* FreeRTOS application for Cortex-A9 core 0. See README.md for BSP requirements. */
 #include <stdbool.h>
+#include <stdint.h>
 #include <stdio.h>
-#include <stdlib.h>
+#include <stdarg.h>
 #include <string.h>
 #include "FreeRTOS.h"
-#include "event_groups.h"
+#include "task.h"
 #include "queue.h"
 #include "semphr.h"
-#include "task.h"
-#include "timers.h"
+#include "event_groups.h"
+#include "stream_buffer.h"
 #include "xil_io.h"
 #include "xuartlite_l.h"
 #include "xuartps.h"
+#include "xscugic.h"
 #include "xparameters.h"
+#include "wifi_trend.h"
 #include "../common/radio.h"
 
-#define RADIO_IO 0x41200000u
-#define FIR_IO   0x41210000u
-#define ESP_UART 0x40600000u
-#define PC_UART  0xe0001000u
-#define SCAN_MS  20000
-#define RF_DATA_THRESHOLD 8
-#define FIR_ENERGY_THRESHOLD 57600u
+#if configTICK_RATE_HZ != 1000
+#error "Set the FreeRTOS BSP tick rate to 1000 Hz"
+#endif
+enum { RUNNING=1, LINE_SIZE=256, LOG_SIZE=512, SCK=1, MOSI=2, CSN=4, CE=8 };
+typedef struct { char text[LOG_SIZE]; } LogLine;
+typedef struct { bool running, ending; uint32_t id; TickType_t start; } ExamState;
+typedef struct { WifiReport aggregate; ApSnapshot ap[2]; } WifiBatch;
+static QueueHandle_t logs, reports;
+static StreamBufferHandle_t esp_rx;
+static SemaphoreHandle_t state_lock;
+static EventGroupHandle_t events;
+static TaskHandle_t analysis_handle;
+static ExamState exam;
+static uint32_t radio_gpio=CSN;
+static volatile uint32_t rx_overflows, rx_errors;
+static uint32_t report_overflows, log_overflows;
+static WifiTrend trend[3]; /* 0=aggregate, 1/2=AP slots; static DDR, never on a task stack */
+static uint32_t ap_alias[3];
 
-enum { SCK = 1, MOSI = 2, CSN = 4, CE = 8, OUTPUT_SIZE = 224 };
-typedef struct { char data[OUTPUT_SIZE]; } Message;
-static QueueHandle_t serial_out;
-static SemaphoreHandle_t spi_lock;
-static EventGroupHandle_t flags;
-static TimerHandle_t examination;
-static unsigned gpio = CSN;
-static unsigned grant_id;
-
-static void output(const char *line) {
-    Message message = {0};
-    snprintf(message.data, sizeof message.data, "%s", line);
-    xQueueSend(serial_out, &message, portMAX_DELAY);
+static uint32_t ticks_ms(TickType_t ticks) { return (uint32_t)(ticks * portTICK_PERIOD_MS); }
+static ExamState state_get(void) {
+    ExamState s;
+    xSemaphoreTake(state_lock,portMAX_DELAY); s=exam; xSemaphoreGive(state_lock);
+    return s;
 }
-
-static void set_pins(unsigned mask, unsigned value) {
-    gpio = (gpio & ~mask) | value;
-    Xil_Out32(RADIO_IO, gpio);
-}
-
-static void radio_transfer(uint8_t *data, unsigned size) {
-    xSemaphoreTake(spi_lock, portMAX_DELAY);
-    set_pins(CSN | SCK, 0);
-    for (unsigned i = 0; i < size; ++i) {
-        uint8_t sent = data[i], received = 0;
-        for (unsigned bit = 0; bit < 8; ++bit) {
-            set_pins(MOSI, sent & 0x80 ? MOSI : 0);
-            set_pins(SCK, SCK);
-            received = (uint8_t)((received << 1) | (Xil_In32(RADIO_IO + 8) & 1));
-            set_pins(SCK, 0);
-            sent <<= 1;
-        }
-        data[i] = received;
+static void log_line(const char *format, ...) {
+    LogLine line; va_list args; va_start(args,format);
+    const int length=vsnprintf(line.text,sizeof line.text,format,args); va_end(args);
+    if (length<0 || (unsigned)length>=sizeof line.text) {
+        taskENTER_CRITICAL(); ++log_overflows; taskEXIT_CRITICAL(); return;
     }
-    set_pins(CSN, CSN);
-    xSemaphoreGive(spi_lock);
-}
-
-static void radio_ce(int enabled) { set_pins(CE, enabled ? CE : 0); }
-static void radio_wait_ms(unsigned ms) { vTaskDelay(pdMS_TO_TICKS(ms) + 1); }
-
-static unsigned coil_energy(const RadioPacket *result) {
-    uint32_t total = 0;
-    Xil_Out32(FIR_IO, 1u << 13);
-    for (unsigned i = 0; i < SAMPLE_COUNT; ++i) {
-        const unsigned sample = (uint16_t)result->samples[i] & 0xfff;
-        Xil_Out32(FIR_IO, sample);
-        Xil_Out32(FIR_IO, sample | (1u << 12));
-        const uint32_t energy = Xil_In32(FIR_IO + 8);
-        if (i >= 4) total += energy;
+    if (xQueueSend(logs,&line,pdMS_TO_TICKS(20))!=pdPASS) {
+        taskENTER_CRITICAL(); ++log_overflows; taskEXIT_CRITICAL();
     }
-    return total / (SAMPLE_COUNT - 4);
+}
+/* Archive output may wait for the low-priority console, never used by acquisition/ISR. */
+static void dump_line(const char *format, ...) {
+    LogLine line; va_list args; va_start(args,format);
+    const int length=vsnprintf(line.text,sizeof line.text,format,args);va_end(args);
+    if(length<0 || (unsigned)length>=sizeof line.text){
+        taskENTER_CRITICAL();++log_overflows;taskEXIT_CRITICAL();return;
+    }
+    xQueueSend(logs,&line,portMAX_DELAY);
 }
 
-static int fetch_measurement(RadioPacket *request, RadioPacket *result) {
-    if (!radio_send(request)) return 0;
-    radio_listen();
-    const TickType_t start = xTaskGetTickCount();
-    while (xTaskGetTickCount() - start < pdMS_TO_TICKS(550)) {
-        if (radio_receive(result) && result->type == RADIO_RESULT &&
-            result->session == request->session && result->sequence == request->sequence &&
-            result->mode == request->mode) {
-            radio_ce(0);
-            return 1;
+/* This ISR only empties the hardware FIFO. No parsing, printf, filtering, or waiting. */
+static void uart_isr(void *unused) {
+    (void)unused; BaseType_t wake=pdFALSE; uint32_t status;
+    do {
+        status=XUartLite_GetStatusReg(ESP_UART_BASE);
+        if (status & (XUL_SR_OVERRUN_ERROR|XUL_SR_FRAMING_ERROR|XUL_SR_PARITY_ERROR)) ++rx_errors;
+        if (status & XUL_SR_RX_FIFO_VALID_DATA) {
+            const uint8_t b=(uint8_t)XUartLite_ReadReg(ESP_UART_BASE,XUL_RX_FIFO_OFFSET);
+            if (xStreamBufferSendFromISR(esp_rx,&b,1,&wake)!=1) ++rx_overflows;
         }
+    } while (status & XUL_SR_RX_FIFO_VALID_DATA);
+    portYIELD_FROM_ISR(wake);
+}
+static bool uart_irq_start(void) {
+    XUartLite_WriteReg(ESP_UART_BASE,XUL_CONTROL_REG_OFFSET,
+                      XUL_CR_FIFO_RX_RESET|XUL_CR_FIFO_TX_RESET);
+    /* Use the FreeRTOS port's GIC instance. Do NOT initialize a competing GIC instance. */
+    if (xPortInstallInterruptHandler(ESP_UART_IRQ_ID,uart_isr,NULL)!=pdPASS) return false;
+    /* UARTLite produces a rising-edge IRQ; 0xF0 is an API-safe low urgency GIC priority.
+     * Check BSP configMAX_API_CALL_INTERRUPT_PRIORITY before changing this priority. */
+    XScuGic_SetPriTrigTypeByDistAddr(GIC_DISTRIBUTOR_BASE,ESP_UART_IRQ_ID,0xF0,3);
+    vPortEnableInterrupt(ESP_UART_IRQ_ID);
+    XUartLite_EnableIntr(ESP_UART_BASE);
+    return true;
+}
+
+static void radio_pins(unsigned mask,unsigned value) {
+    radio_gpio=(radio_gpio&~mask)|value; Xil_Out32(RADIO_IO_BASE,radio_gpio);
+}
+static void radio_transfer(uint8_t *data,unsigned size) {
+    /* Only coil_task owns this radio; do not add another SPI user without a mutex. */
+    radio_pins(CSN|SCK,0);
+    for (unsigned i=0;i<size;++i) {
+        uint8_t sent=data[i],received=0;
+        for (unsigned bit=0;bit<8;++bit) {
+            radio_pins(MOSI,(sent&0x80)?MOSI:0); radio_pins(SCK,SCK);
+            received=(uint8_t)((received<<1)|(Xil_In32(RADIO_IO_BASE+8)&1));
+            radio_pins(SCK,0); sent<<=1;
+        }
+        data[i]=received;
+    }
+    radio_pins(CSN,CSN);
+}
+static void radio_ce(int enabled) { radio_pins(CE,enabled?CE:0); }
+static void radio_wait_ms(unsigned ms) { vTaskDelay(pdMS_TO_TICKS(ms)+1); }
+static bool measurement(const RadioPacket *request,RadioPacket *reply) {
+    if (!radio_send(request)) return false;
+    radio_listen(); const TickType_t start=xTaskGetTickCount();
+    while (xTaskGetTickCount()-start<pdMS_TO_TICKS(550)) {
+        if (radio_receive(reply) && reply->type==RADIO_RESULT &&
+            reply->session==request->session && reply->sequence==request->sequence &&
+            reply->mode==request->mode) { radio_ce(0); return true; }
         vTaskDelay(1);
     }
-    radio_ce(0);
-    return 0;
+    radio_ce(0); return false;
 }
-
-static int monitor_wifi(unsigned *count, unsigned *data, unsigned *dropped) {
-    char line[OUTPUT_SIZE];
-    unsigned length = 0;
-    bool overflow = false;
-    grant_id = grant_id % 255 + 1;
-    *count = *data = *dropped = 0;
-    while (!XUartLite_IsReceiveEmpty(ESP_UART)) (void)XUartLite_RecvByte(ESP_UART);
-    XUartLite_SendByte(ESP_UART, 'W');
-    XUartLite_SendByte(ESP_UART, (uint8_t)grant_id);
-    const TickType_t start = xTaskGetTickCount();
-    while (xTaskGetTickCount() - start < pdMS_TO_TICKS(800)) {
-        if (XUartLite_IsReceiveEmpty(ESP_UART)) {
-            // AXI UARTLite has a 16-byte RX FIFO. Delay at most one 1 ms tick.
-            vTaskDelay(1);
-            continue;
-        }
-        const char byte = XUartLite_RecvByte(ESP_UART);
-        if (byte != '\n') {
-            if (length < sizeof line - 2) line[length++] = byte;
-            else overflow = true;
-            continue;
-        }
-        line[length] = 0;
-        if (!overflow) {
-            unsigned id;
-            if (sscanf(line, "{\"kind\":\"rf_done\",\"grant\":%u", &id) == 1 && id == grant_id) {
-                if (sscanf(line, "{\"kind\":\"rf_done\",\"grant\":%u,\"ok\":true,\"count\":%u,\"data\":%u,\"dropped\":%u}",
-                           &id, count, data, dropped) == 4) return 1;
-                if (strstr(line, "\"ok\":false")) return -1;
-            }
-            if (sscanf(line, "{\"kind\":\"packet\",\"grant\":%u", &id) == 1 && id == grant_id) {
-                line[length++] = '\n';
-                line[length] = 0;
-                output(line);
-            }
-        }
-        length = 0;
-        overflow = false;
+static uint32_t coil_mean_energy(const RadioPacket *r,bool *valid) {
+    /* Radio protocol uses already centered signed ADC samples. Reject out-of-range input.
+     * Never subtract 2048 again here; STM32 must follow ../common/protocol.h. */
+    *valid=false;
+    for (unsigned i=0;i<SAMPLE_COUNT;++i)
+        if (r->samples[i]<-2048 || r->samples[i]>2047) return 0;
+    uint64_t total=0;
+    Xil_Out32(FILTER_IO_BASE,1u<<13);
+    (void)Xil_In32(FILTER_IO_BASE); /* ordered AXI transaction; hold synchronous clear */
+    Xil_Out32(FILTER_IO_BASE,0);
+    (void)Xil_In32(FILTER_IO_BASE);
+    for (unsigned i=0;i<SAMPLE_COUNT;++i) {
+        const uint32_t sample=(uint16_t)r->samples[i]&0xFFFu;
+        Xil_Out32(FILTER_IO_BASE,sample); /* strobe low */
+        (void)Xil_In32(FILTER_IO_BASE);
+        Xil_Out32(FILTER_IO_BASE,sample|(1u<<12)); /* rising strobe */
+        /* AXI GPIO round-trip is longer than the filter's one-clock update. */
+        const uint32_t energy=Xil_In32(FILTER_IO_BASE+8);
+        if (i>=4) total+=energy; /* omit zero-history warmup */
     }
-    return 0;
+    *valid=true;
+    return (uint32_t)(total/(SAMPLE_COUNT-4));
 }
 
-static void timeout(TimerHandle_t timer) {
-    (void)timer;
-    xEventGroupSetBits(flags, 8);
-}
-
-static void console(void *unused) {
+static void wifi_task(void *unused) {
     (void)unused;
-    Message message;
+    if (!uart_irq_start()) {log_line("{\"kind\":\"fatal\",\"message\":\"UART IRQ setup failed\"}");vTaskDelete(NULL);return;}
+    uint8_t grant=0; uint32_t last_exam=0;
     for (;;) {
-        if (xQueueReceive(serial_out, &message, pdMS_TO_TICKS(10) + 1) == pdPASS) {
-            for (const char *p = message.data; *p; ++p) XUartPs_SendByte(PC_UART, *p);
+        xEventGroupWaitBits(events,RUNNING,pdFALSE,pdFALSE,portMAX_DELAY);
+        ExamState s=state_get(); if (!s.running) continue;
+        if (s.id!=last_exam) {
+            last_exam=s.id;
+            /* Let a new exam's rolling window fill; exact ESP boundaries remain unavailable. */
+            vTaskDelay(pdMS_TO_TICKS(WIFI_POLL_MS+100u));
+            const ExamState current=state_get();
+            if (!current.running || current.id!=s.id) continue;
         }
-        while (XUartPs_IsReceiveData(PC_UART)) {
-            if (XUartPs_RecvByte(PC_UART) == 'S' && !(xEventGroupGetBits(flags) & 16))
-                xEventGroupSetBits(flags, 32);
-        }
-    }
-}
-
-static void supervisor(void *unused) {
-    (void)unused;
-    char line[OUTPUT_SIZE];
-    unsigned session = 0, sequence = 0;
-    for (;;) {
-        xEventGroupWaitBits(flags, 32, pdTRUE, pdFALSE, portMAX_DELAY);
-        xEventGroupClearBits(flags, 15);
-        xEventGroupSetBits(flags, 16);
-        output("{\"kind\":\"scan\",\"state\":\"running\"}\n");
-        const bool nrf_ready = radio_init();
-        output(nrf_ready ? "{\"kind\":\"debug\",\"board\":\"zybo\",\"message\":\"nRF SPI ready\"}\n"
-                         : "{\"kind\":\"debug\",\"board\":\"zybo\",\"message\":\"nRF SPI register readback failed\"}\n");
-        unsigned metal = 0, coil = 0, wifi = 0;
-        bool rf_safe = true;
-        uint8_t failed_mag = 0;
-        ++session;
-        xTimerStart(examination, portMAX_DELAY);
-        while (!(xEventGroupGetBits(flags) & 8) && (xEventGroupGetBits(flags) & 7) != 7) {
-            const unsigned choice = nrf_ready ? pick_sensor(metal, coil, failed_mag) : 0;
-            const unsigned progress = choice == METAL ? metal : coil;
-            if ((!rf_safe || wifi <= progress || !choice) && wifi < SAMPLE_TARGET) {
-                output("{\"kind\":\"token\",\"owner\":\"wifi\",\"ms\":300}\n");
-                unsigned count, data, dropped;
-                const int status = monitor_wifi(&count, &data, &dropped);
-                // ESP is passive and owns a fixed lease. On an unknown state keep nRF muted.
-                rf_safe = status != 0;
-                if (status > 0 && ++wifi == SAMPLE_TARGET) xEventGroupSetBits(flags, 4);
-                snprintf(line, sizeof line,
-                         "{\"kind\":\"wifi\",\"valid\":%s,\"hit\":%s,\"n\":%u,\"count\":%u,\"data\":%u,\"dropped\":%u}\n",
-                         status > 0 ? "true" : "false", status > 0 && data >= RF_DATA_THRESHOLD ? "true" : "false",
-                         wifi, count, data, dropped);
-                output(line);
-                if (status <= 0) {
-                    output(status == -1 ? "{\"kind\":\"debug\",\"board\":\"esp32\",\"message\":\"Test BSSID missing\"}\n"
-                                        : "{\"kind\":\"debug\",\"board\":\"esp32\",\"message\":\"UART RF lease response timeout\"}\n");
-                    // A confirmed idle ESP permits magnetic work even with no BSSID.
-                    if (status < 0 && (!nrf_ready || !choice)) vTaskDelay(pdMS_TO_TICKS(150) + 1);
-                    if (status > -1 || !choice) continue;
-                } else continue;
-            }
-            if (!choice || !rf_safe) {
-                vTaskDelay(pdMS_TO_TICKS(100) + 1);
+        /* UART stream has a single reader. Discard old responses before a new transaction. */
+        uint8_t byte; while (xStreamBufferReceive(esp_rx,&byte,1,0)==1) {}
+        grant=(uint8_t)(grant%255u+1u);
+        const TickType_t start=xTaskGetTickCount();
+        WifiBatch batch={0}; WifiReport *r=&batch.aggregate;
+        r->exam_id=s.id; r->grant=grant;
+        r->request_ms=ticks_ms(start-s.start);
+        const uint32_t old_errors=rx_errors,old_overflows=rx_overflows;
+        XUartLite_SendByte(ESP_UART_BASE,'W'); XUartLite_SendByte(ESP_UART_BASE,grant);
+        char line[LINE_SIZE]; unsigned length=0; bool too_long=false,done=false,ap_error=false;
+        while (!done && xTaskGetTickCount()-start<pdMS_TO_TICKS(WIFI_TIMEOUT_MS)) {
+            if (xStreamBufferReceive(esp_rx,&byte,1,pdMS_TO_TICKS(10))!=1) continue;
+            if (byte=='\r') continue;
+            if (byte!='\n') {
+                if (length<sizeof line-1) line[length++]=(char)byte;
+                else too_long=true;
                 continue;
             }
-            const char *sensor = choice == METAL ? "metal" : "coil";
-            snprintf(line, sizeof line, "{\"kind\":\"token\",\"owner\":\"%s\",\"ms\":425}\n", sensor);
-            output(line);
-            RadioPacket request = {
-                .magic = PROTOCOL_MAGIC, .type = RADIO_POLL, .sequence = ++sequence, .session = session,
-                .mode = choice, .flags = failed_mag, .metal_count = metal, .coil_count = coil
-            };
-            RadioPacket response;
-            const int received = fetch_measurement(&request, &response);
-            bool valid = received && (response.flags & VALID);
-            failed_mag = valid ? 0 : choice;
-            unsigned energy = valid && choice == COIL ? coil_energy(&response) : 0;
-            bool hit = valid && ((response.flags & HIT) || energy >= FIR_ENERGY_THRESHOLD);
-            if (valid && choice == METAL && ++metal == SAMPLE_TARGET) xEventGroupSetBits(flags, 1);
-            if (valid && choice == COIL && ++coil == SAMPLE_TARGET) xEventGroupSetBits(flags, 2);
-            snprintf(line, sizeof line,
-                     "{\"kind\":\"sensor\",\"sensor\":\"%s\",\"valid\":%s,\"hit\":%s,\"n\":%u,\"energy\":%u}\n",
-                     sensor, valid ? "true" : "false", hit ? "true" : "false",
-                     choice == METAL ? metal : coil, energy);
-            output(line);
-            if (!valid) {
-                snprintf(line, sizeof line, "{\"kind\":\"debug\",\"board\":\"%s\",\"message\":\"%s\"}\n",
-                         !received ? "stm32" : choice == METAL ? "uno" : "stm32",
-                         !received ? "nRF result timeout" : choice == METAL ? "MDS UART result missing" : "ADC DMA timeout or input clipping");
-                output(line);
-            }
+            line[length]=0;
+            if (!too_long) {
+                if (wifi_parse_report(line,grant,r)==1) done=true;
+                else {
+                    ApSnapshot ap={0}; const int parsed=wifi_parse_ap(line,grant,&ap);
+                    if (parsed==1) {
+                        if(batch.ap[ap.slot-1].present)ap_error=true;
+                        batch.ap[ap.slot-1]=ap;
+                    } else if(parsed<0)ap_error=true;
+                }
+            } else ap_error=true;
+            /* packet lines are optional diagnostic samples, not the full time series. */
+            length=0; too_long=false;
         }
-        xTimerStop(examination, portMAX_DELAY);
-        output(metal >= SAMPLE_TARGET && coil >= SAMPLE_TARGET && wifi >= SAMPLE_TARGET
-                   ? "{\"kind\":\"scan\",\"state\":\"complete\"}\n"
-                   : "{\"kind\":\"scan\",\"state\":\"insufficient\"}\n");
-        xEventGroupClearBits(flags, 16);
+        r->roundtrip_ms=ticks_ms(xTaskGetTickCount()-start);
+        r->elapsed_ms=ticks_ms(xTaskGetTickCount()-s.start);
+        uint64_t ba_total=0,duration_total=0;
+        for(unsigned i=0;i<2;++i)if(batch.ap[i].present){ba_total+=batch.ap[i].ba;duration_total+=batch.ap[i].duration_sum_us;}
+        if(ba_total>UINT32_MAX || duration_total>UINT32_MAX)ap_error=true;
+        else {r->ba=(uint32_t)ba_total;r->duration_sum_us=(uint32_t)duration_total;}
+        if (!done || ap_error || old_errors!=rx_errors || old_overflows!=rx_overflows) r->valid=false;
+        ExamState current=state_get();
+        if (current.id==s.id && current.running && xQueueSend(reports,&batch,0)!=pdPASS) ++report_overflows;
+        /* Fixed start-to-start polling if reply fits; never issue catch-up request bursts. */
+        const TickType_t spent=xTaskGetTickCount()-start;
+        if (spent<pdMS_TO_TICKS(WIFI_POLL_MS)) vTaskDelay(pdMS_TO_TICKS(WIFI_POLL_MS)-spent);
     }
 }
 
+static void coil_task(void *unused) {
+    (void)unused; uint8_t sequence=0; uint32_t active_id=0; bool ready=false;
+    unsigned metal_count=0,coil_count=0; uint8_t failed=0;
+    for (;;) {
+        xEventGroupWaitBits(events,RUNNING,pdFALSE,pdFALSE,portMAX_DELAY);
+        ExamState s=state_get(); if (!s.running) continue;
+        const TickType_t start=xTaskGetTickCount();
+        if (s.id!=active_id) {metal_count=coil_count=0;failed=0;}
+        if (s.id!=active_id || !ready) { ready=radio_init()!=0; active_id=s.id; }
+        if (!ready) {
+            log_line("{\"kind\":\"debug\",\"message\":\"nRF init failed\"}");
+        } else {
+            if (metal_count>=SAMPLE_TARGET && coil_count>=SAMPLE_TARGET) {
+                metal_count=coil_count=0;failed=0;
+            }
+            const uint8_t mode=pick_sensor(metal_count,coil_count,failed);
+            RadioPacket request={0},response={0};
+            request.magic=PROTOCOL_MAGIC; request.type=RADIO_POLL;
+            request.sequence=++sequence; request.session=(uint8_t)s.id; request.mode=mode;
+            request.metal_count=(uint8_t)metal_count; request.coil_count=(uint8_t)coil_count;
+            request.flags=failed; /* STM32 validates the same pick_sensor() choice. */
+            const bool got=measurement(&request,&response);
+            bool valid=got && (response.flags&VALID),filter_valid=false;
+            uint32_t energy=0;
+            if (valid && mode==COIL) { energy=coil_mean_energy(&response,&filter_valid); valid=filter_valid; }
+            failed=valid?0:mode;
+            if (valid && mode==METAL) ++metal_count;
+            if (valid && mode==COIL) ++coil_count;
+            const bool hit=valid && (mode==COIL ? energy>=COIL_ENERGY_THRESHOLD : (response.flags&HIT)!=0);
+            ExamState current=state_get();
+            if (current.running && current.id==s.id)
+                log_line("{\"kind\":\"sensor\",\"exam_id\":%lu,\"elapsed_ms\":%lu,\"sensor\":\"%s\",\"valid\":%s,\"hit\":%s,\"energy\":%lu}",
+                    (unsigned long)s.id,(unsigned long)ticks_ms(xTaskGetTickCount()-s.start),
+                    mode==COIL?"coil":"metal",valid?"true":"false",hit?"true":"false",(unsigned long)energy);
+        }
+        /* Continuous ESP listening no longer implies mutual exclusion with nRF.
+         * Measure RF coexistence; do not claim an rf_done response means radio silence. */
+        const TickType_t spent=xTaskGetTickCount()-start;
+        if (spent<pdMS_TO_TICKS(COIL_PERIOD_MS)) vTaskDelay(pdMS_TO_TICKS(COIL_PERIOD_MS)-spent);
+    }
+}
+
+static void dump_one_trend(unsigned slot) {
+    const WifiTrend *t=&trend[slot];
+    for (unsigned i=0;i<TREND_MINUTES;++i) {
+        const MinuteStats *m=&t->minutes[i]; if (!m->reports) continue;
+        dump_line("{\"kind\":\"wifi_minute\",\"exam_id\":%lu,\"slot\":%u,\"alias\":\"%08lx\",\"minute\":%u,\"reports\":%lu,\"valid\":%lu,\"mean_count_per_snapshot\":%.2f,\"min_count\":%lu,\"max_count\":%lu,\"mean_ba\":%.2f,\"mean_duration_sum_us\":%.2f}",
+            (unsigned long)t->exam_id,slot,(unsigned long)ap_alias[slot],i,(unsigned long)m->reports,(unsigned long)m->valid_reports,
+            m->valid_reports?(double)m->snapshot_count_sum/m->valid_reports:0,
+            (unsigned long)m->min_count,(unsigned long)m->max_count,
+            m->valid_reports?(double)m->snapshot_ba_sum/m->valid_reports:0,
+            m->valid_reports?(double)m->snapshot_duration_sum_us/m->valid_reports:0);
+    }
+}
+static void dump_minutes(void) {
+    for(unsigned slot=0;slot<3;++slot)dump_one_trend(slot);
+    dump_line("{\"kind\":\"exam_summary\",\"exam_id\":%lu,\"reports\":%lu,\"valid\":%lu,\"invalid\":%lu,\"rx_errors\":%lu,\"rx_overflows\":%lu,\"report_overflows\":%lu,\"log_overflows\":%lu,\"total_bytes\":null,\"channel\":null,\"target\":null}",
+        (unsigned long)trend[0].exam_id,(unsigned long)trend[0].reports,(unsigned long)trend[0].valid_reports,
+        (unsigned long)trend[0].invalid_reports,(unsigned long)rx_errors,(unsigned long)rx_overflows,
+        (unsigned long)report_overflows,(unsigned long)log_overflows);
+}
+static void analyze_one(unsigned slot,const WifiReport *r) {
+    const TrendResult result=wifi_trend_add(&trend[slot],r);
+    /* alias=00000000/slot=0 identifies the aggregate, not an AP. Channel remains unavailable.
+     * TODO: add channel/ESP boot ID/exact window bounds when supplied by ESP32. */
+    log_line("{\"kind\":\"wifi_trend\",\"exam_id\":%lu,\"elapsed_ms\":%lu,\"slot\":%u,\"alias\":\"%08lx\",\"valid\":%s,\"count\":%lu,\"data\":%lu,\"ba\":%lu,\"duration_sum_us\":%lu,\"baseline\":%.2f,\"ready\":%s,\"delta\":%.2f,\"unusual_activity\":%s,\"period_valid\":%s,\"period_ms\":%.1f,\"correlation\":%.3f,\"time_basis\":\"ps_receipt_approx\",\"bytes\":null,\"channel\":null}",
+        (unsigned long)r->exam_id,(unsigned long)r->elapsed_ms,slot,(unsigned long)ap_alias[slot],r->valid?"true":"false",
+        (unsigned long)r->count,(unsigned long)r->data,(unsigned long)r->ba,(unsigned long)r->duration_sum_us,
+        result.baseline,result.baseline_ready?"true":"false",result.delta,result.unusual_activity?"true":"false",
+        result.period_valid?"true":"false",result.period_ms,result.correlation);
+}
+static void analysis_task(void *unused) {
+    (void)unused; WifiBatch batch;
+    for (;;) {
+        const ExamState current=state_get();
+        if (trend[0].exam_id!=current.id) {
+            for(unsigned slot=0;slot<3;++slot){wifi_trend_reset(&trend[slot],current.id);ap_alias[slot]=0;}
+        }
+        if (xQueueReceive(reports,&batch,pdMS_TO_TICKS(100))==pdPASS) {
+            const WifiReport *r=&batch.aggregate;
+            if (r->exam_id!=trend[0].exam_id) continue;
+            analyze_one(0,r);
+            for(unsigned slot=1;slot<=2;++slot) {
+                const ApSnapshot *ap=&batch.ap[slot-1];
+                if(!ap->present && !ap_alias[slot])continue; /* legacy aggregate-only firmware */
+                if(ap->present && ap->learned && ap->alias!=ap_alias[slot]) {
+                    if(ap_alias[slot])dump_one_trend(slot); /* preserve prior identity in PC logs */
+                    wifi_trend_reset(&trend[slot],r->exam_id); ap_alias[slot]=ap->alias;
+                }
+                WifiReport single=*r;
+                single.valid=r->valid && ap->present && ap->learned;
+                single.count=ap->count;single.data=ap->data;single.ba=ap->ba;single.duration_sum_us=ap->duration_sum_us;
+                single.dropped=0; /* current ESP reports dropped only for the combined header queue */
+                analyze_one(slot,&single);
+            }
+        }
+        /* Dump only after pending samples are processed, without blocking UART reception. */
+        if (!uxQueueMessagesWaiting(reports) && ulTaskNotifyTake(pdTRUE,0)) {
+            dump_minutes();
+            xSemaphoreTake(state_lock,portMAX_DELAY);
+            if (!exam.running) exam.ending=false;
+            xSemaphoreGive(state_lock);
+        }
+    }
+}
+static void command(char c) {
+    bool started=false,stopped=false;
+    xSemaphoreTake(state_lock,portMAX_DELAY);
+    if (c=='S' && !exam.running && !exam.ending) {
+        exam.running=true; ++exam.id; exam.start=xTaskGetTickCount(); started=true;
+    } else if (c=='E' && exam.running) { exam.running=false; exam.ending=true; stopped=true; }
+    const uint32_t id=exam.id; xSemaphoreGive(state_lock);
+    if (started) { xEventGroupSetBits(events,RUNNING); log_line("{\"kind\":\"exam\",\"state\":\"running\",\"exam_id\":%lu}",(unsigned long)id); }
+    if (stopped) {
+        xEventGroupClearBits(events,RUNNING); xTaskNotifyGive(analysis_handle);
+        log_line("{\"kind\":\"exam\",\"state\":\"stopped\",\"exam_id\":%lu}",(unsigned long)id);
+    }
+    if (c=='D' && !state_get().running) xTaskNotifyGive(analysis_handle);
+}
+static void console_task(void *unused) {
+    (void)unused; LogLine line;
+    log_line("{\"kind\":\"ready\",\"commands\":\"S=start E=end D=dump\"}");
+    for (;;) {
+        while (XUartPs_IsReceiveData(PC_UART_BASE)) command((char)XUartPs_RecvByte(PC_UART_BASE));
+        ExamState s=state_get();
+        if (s.running && ticks_ms(xTaskGetTickCount()-s.start)>=EXAM_DURATION_MS) command('E');
+        if (xQueueReceive(logs,&line,pdMS_TO_TICKS(5))==pdPASS) {
+            for (const char *p=line.text;*p;++p) XUartPs_SendByte(PC_UART_BASE,(uint8_t)*p);
+            XUartPs_SendByte(PC_UART_BASE,'\n');
+        }
+    }
+}
 int main(void) {
     static XUartPs pc;
 #if defined(SDT)
-    XUartPs_Config *pc_config = XUartPs_LookupConfig(PC_UART);
+    XUartPs_Config *cfg=XUartPs_LookupConfig(PC_UART_BASE);
 #else
-    XUartPs_Config *pc_config = XUartPs_LookupConfig(XPAR_XUARTPS_0_DEVICE_ID);
+    XUartPs_Config *cfg=XUartPs_LookupConfig(XPAR_XUARTPS_0_DEVICE_ID);
 #endif
-    if (!pc_config || pc_config->BaseAddress != PC_UART ||
-        XUartPs_CfgInitialize(&pc, pc_config, PC_UART) != XST_SUCCESS ||
-        XUartPs_SetBaudRate(&pc, 115200) != XST_SUCCESS) return 1;
-    Xil_Out32(RADIO_IO, CSN);
-    XUartLite_WriteReg(ESP_UART, XUL_CONTROL_REG_OFFSET, XUL_CR_FIFO_RX_RESET | XUL_CR_FIFO_TX_RESET);
-    serial_out = xQueueCreate(32, sizeof(Message));
-    spi_lock = xSemaphoreCreateMutex();
-    flags = xEventGroupCreate();
-    examination = xTimerCreate("Deadline", pdMS_TO_TICKS(SCAN_MS), pdFALSE, NULL, timeout);
-    if (!serial_out || !spi_lock || !flags || !examination) return 1;
-    if (xTaskCreate(console, "PC UART", 768, NULL, 2, NULL) != pdPASS ||
-        xTaskCreate(supervisor, "Tokens", 1536, NULL, 3, NULL) != pdPASS) return 1;
-    vTaskStartScheduler();
-    return 1;
+    if (!cfg || cfg->BaseAddress!=PC_UART_BASE || XUartPs_CfgInitialize(&pc,cfg,PC_UART_BASE)!=XST_SUCCESS ||
+        XUartPs_SetBaudRate(&pc,115200)!=XST_SUCCESS) return 1;
+    Xil_Out32(RADIO_IO_BASE,CSN); Xil_Out32(FILTER_IO_BASE,0);
+    logs=xQueueCreate(16,sizeof(LogLine)); reports=xQueueCreate(32,sizeof(WifiBatch));
+    esp_rx=xStreamBufferCreate(8192,1); state_lock=xSemaphoreCreateMutex(); events=xEventGroupCreate();
+    if (!logs || !reports || !esp_rx || !state_lock || !events) return 1;
+    /* Priorities: receive/parse 5 > sensor acquisition 3 > long analysis 2 > UI/logging 1.
+     * CPU-heavy analysis can be preempted; all tasks block while idle. */
+    if (xTaskCreate(analysis_task,"WiFi trend",4096,NULL,2,&analysis_handle)!=pdPASS ||
+        xTaskCreate(console_task,"Console",1536,NULL,1,NULL)!=pdPASS ||
+        xTaskCreate(coil_task,"Coil/metal",2048,NULL,3,NULL)!=pdPASS ||
+        xTaskCreate(wifi_task,"ESP receive",2048,NULL,5,NULL)!=pdPASS) return 1;
+    vTaskStartScheduler(); return 1;
 }

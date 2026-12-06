@@ -91,7 +91,7 @@ idf.py -p <포트> flash monitor       # monitor 종료: Ctrl+]
 | `count`, `data` | 정수 | 두 핫스팟 합계 |
 | `dropped` | 정수 | 못 보낸 `packet` 수 (대기열 12칸 넘침 + 8줄 초과). `count` 등 집계에는 영향 없음 |
 
-Zybo `monitor_wifi()`는 `rf_done`을 고정 순서 sscanf로 읽으므로 이 순서는 바꾸지 않습니다. `ap` 줄을 쓰려면 Zybo 쪽 수정이 필요합니다.
+최신 `CODE/zybo/main.c`와 `wifi_trend.c`는 키 순서에 의존하지 않고 `ap` 및 `rf_done`을 해석합니다. 과거 수신 코드와의 호환성을 위해 ESP32의 출력 순서는 유지합니다.
 
 ### 화면 전용 줄 (USB 콘솔, Zybo로 안 감)
 부팅 때 스캔 결과를 출력합니다.
@@ -116,7 +116,7 @@ Zybo `monitor_wifi()`는 `rf_done`을 고정 순서 sscanf로 읽으므로 이 �
 | idle | 32.5 / 6.5 / 10 | 0 / 1 / 1 |
 | download | 230 / 231 / 241.5 | 0 / 0 / 0 |
 
-창 하나 기준 `count ≥ 128`: idle 0/58, download 57/59. 지금 Zybo 기준인 `data ≥ 8`: download 0/59. 임계값은 결과를 보고 고른 값이라 확정 전입니다.
+창 하나 기준 `count ≥ 128`: idle 0/58, download 57/59. 과거 Zybo 기준인 `data ≥ 8`: download 0/59. 임계값은 결과를 보고 고른 값이라 확정 전입니다.
 
 **핫스팟 2개 구분** (조건당 3판 × 25 s)
 | 조건 | 핫스팟 2 창 평균 `count` | 핫스팟 2 `ba` 판당 합 | 핫스팟 1 창 평균 `count` |
