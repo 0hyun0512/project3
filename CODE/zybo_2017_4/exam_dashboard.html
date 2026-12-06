@@ -1,0 +1,239 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<title>EXAMSHIELD · Zybo 시험 감시</title>
+<style>
+:root{--bg:#0f1720;--card:#17212b;--line:#2a3846;--fg:#e6edf3;--mut:#8aa0b3;--ok:#3fb950;--warn:#d29922;--bad:#f85149;--acc:#58a6ff}
+*{box-sizing:border-box}
+body{margin:0;font:14px/1.5 system-ui,"Malgun Gothic",sans-serif;background:var(--bg);color:var(--fg)}
+header{display:flex;gap:8px;align-items:center;padding:12px 16px;border-bottom:1px solid var(--line);flex-wrap:wrap}
+h1{font-size:18px;margin:0 12px 0 0}
+button,select{background:var(--card);color:var(--fg);border:1px solid var(--line);border-radius:6px;padding:6px 12px;cursor:pointer;font:inherit}
+button:disabled,select:disabled{opacity:.4;cursor:default}
+button.pri{background:var(--acc);border-color:var(--acc);color:#04111f}
+#conn{margin-left:auto;color:var(--mut)}
+main{display:grid;grid-template-columns:repeat(auto-fit,minmax(290px,1fr));gap:12px;padding:12px 16px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:12px 14px}
+.card h2{font-size:14px;margin:0 0 6px;color:var(--mut);font-weight:500}
+.big{font-size:26px;font-weight:600}
+.mut{color:var(--mut)}.ok{color:var(--ok)}.warn{color:var(--warn)}.bad{color:var(--bad)}
+.row{display:flex;justify-content:space-between;gap:8px}
+.bar{height:8px;background:var(--line);border-radius:4px;overflow:hidden;margin:6px 0}
+.bar i{display:block;height:100%;background:var(--acc);width:0}
+canvas{width:100%;height:70px;display:block;margin-top:6px}
+#logc{grid-column:1/-1}
+#log{max-height:260px;overflow:auto;font:12px/1.5 Consolas,monospace}
+</style>
+</head>
+<body>
+<header>
+  <h1>EXAMSHIELD · Zybo 시험 감시</h1>
+  <button id="bc" class="pri">Zybo 연결</button>
+  <button id="bs" disabled>시험 시작</button>
+  <button id="be" disabled>시험 종료</button>
+  <button id="bd" disabled>요약 다시</button>
+  <label class="mut">보드 디버그
+    <select id="dl" disabled><option value="Q">끄기</option><option value="V" selected>보통</option><option value="R">상세</option></select>
+  </label>
+  <button id="bl">기록 저장</button>
+  <span id="conn">연결 안 됨 · Zybo는 COM11</span>
+</header>
+<main>
+  <section class="card"><h2>시험</h2>
+    <div class="big" id="ex">대기</div>
+    <div class="row"><span class="mut">경과</span><span id="el">-</span></div>
+    <div class="row"><span class="mut">남은 시간 (120분 기준)</span><span id="rm">-</span></div>
+  </section>
+  <section class="card"><h2>금속 센서 (STM32·UNO)</h2>
+    <div class="big" id="m_s">-</div>
+    <div class="row"><span class="mut">측정 / 유효 / 감지</span><span id="m_n">0 / 0 / 0</span></div>
+  </section>
+  <section class="card"><h2>코일 센서 (PL 필터 에너지)</h2>
+    <div class="big" id="c_s">-</div>
+    <div class="bar"><i id="c_b"></i></div>
+    <div class="row"><span class="mut">에너지 / 임계값</span><span id="c_e">- / 57600</span></div>
+    <div class="row"><span class="mut">측정 / 유효 / 감지</span><span id="c_n">0 / 0 / 0</span></div>
+  </section>
+  <section class="card"><h2>Wi-Fi 합계</h2><div id="w0">-</div><canvas id="g0"></canvas></section>
+  <section class="card"><h2>Wi-Fi 핫스팟 1</h2><div id="w1">-</div><canvas id="g1"></canvas></section>
+  <section class="card"><h2>Wi-Fi 핫스팟 2</h2><div id="w2">-</div><canvas id="g2"></canvas></section>
+  <section class="card"><h2>통신 상태</h2>
+    <div class="row"><span class="mut">ESP32 응답</span><span id="h_esp">-</span></div>
+    <div class="row"><span class="mut">STM32/nRF 오류</span><span id="h_stm">없음</span></div>
+    <div class="row"><span class="mut">ESP 수신 / UART 오류 / 넘침</span><span id="h_rx">-</span></div>
+    <div class="row"><span class="mut">로그 손실</span><span id="h_drop">-</span></div>
+  </section>
+  <section class="card" id="logc"><h2>이벤트</h2><div id="log"></div></section>
+</main>
+<script>
+const $ = id => document.getElementById(id);
+const EXAM_MS = 120 * 60 * 1000;
+const ESP_REASON = {1: "응답 없음", 2: "JSON 오류", 4: "UART 오류", 8: "ESP 미준비(핫스팟 못 찾음)", 16: "PS 큐 가득"};
+const STM_REASON = {1: "송신 실패", 2: "응답 시간 초과", 3: "센서 결과 무효", 4: "nRF 초기화 실패"};
+let port, reader, writer, dirty = true, thr = 57600;
+const raw = [];
+const st = {exam: "대기", id: null, el: null, h: null};
+let sen, wifi, err;
+function reset() {
+  sen = {metal: {n: 0, v: 0, h: 0, last: null}, coil: {n: 0, v: 0, h: 0, last: null, e: null}};
+  wifi = [0, 1, 2].map(() => ({hist: [], last: null}));
+  err = {esp: {}, stm: {}};
+  dirty = true;
+}
+reset();
+
+function log(text, cls = "") {
+  const d = document.createElement("div");
+  d.className = cls;
+  d.textContent = new Date().toLocaleTimeString() + "  " + text;
+  const L = $("log");
+  L.prepend(d);
+  while (L.children.length > 200) L.lastChild.remove();
+}
+const slotName = s => s === 0 ? "합계" : "핫스팟" + s;
+const yn = b => b ? "O" : "X";
+const fmt = ms => { const s = Math.max(0, Math.floor(ms / 1000)); return Math.floor(s / 3600) + ":" + String(Math.floor(s / 60) % 60).padStart(2, "0") + ":" + String(s % 60).padStart(2, "0"); };
+const summary = o => Object.entries(o).map(([k, v]) => k + " " + v + "회").join(", ");
+
+function handle(o) {
+  if (o.exam_id != null && o.kind !== "exam" && st.exam !== "진행 중") { st.exam = "진행 중"; st.id = o.exam_id; }
+  if (o.elapsed_ms != null) st.el = o.elapsed_ms;
+  switch (o.kind) {
+    case "ready": log("보드 준비됨 (" + o.commands + ")"); break;
+    case "exam":
+      st.exam = o.state === "running" ? "진행 중" : "종료"; st.id = o.exam_id;
+      if (o.state === "running") { reset(); st.el = 0; }
+      log("시험 " + (o.state === "running" ? "시작" : "종료") + " #" + o.exam_id, "ok"); break;
+    case "sensor": {
+      const s = sen[o.sensor]; if (!s) break;
+      s.n++; if (o.valid) s.v++; s.last = o;
+      if (o.sensor === "coil" && o.valid) s.e = o.energy;
+      if (o.hit) { s.h++; log((o.sensor === "coil" ? "코일 감지! 에너지 " + o.energy : "금속 감지!"), "bad"); }
+      break;
+    }
+    case "wifi_trend": {
+      const w = wifi[o.slot]; if (!w) break;
+      w.last = o;
+      if (o.valid) { w.hist.push([o.count, o.unusual_activity, o.baseline]); if (w.hist.length > 150) w.hist.shift(); }
+      if (o.unusual_activity) log("Wi-Fi " + slotName(o.slot) + " 이상 활동 · count " + o.count + " (기준 대비 +" + Number(o.delta).toFixed(1) + ")", "warn");
+      break;
+    }
+    case "health": st.h = o; break;
+    case "exam_summary": log("시험 요약 #" + o.exam_id + " · 보고 " + o.reports + ", 유효 " + o.valid + ", 무효 " + o.invalid, "ok"); break;
+    case "debug_config": log("보드 디버그 레벨 " + o.level); break;
+    case "fatal": log("치명적 오류: " + o.message, "bad"); break;
+    case "debug":
+      if (o.tag === "UART_ERROR") {
+        const r = Object.keys(ESP_REASON).filter(k => o.reason_flags & k).map(k => ESP_REASON[k]).join("+") || "기타";
+        err.esp[r] = (err.esp[r] || 0) + 1;
+      } else if (o.tag === "STM_ERROR") {
+        const r = STM_REASON[o.reason] || ("코드 " + o.reason);
+        err.stm[r] = (err.stm[r] || 0) + 1; log("STM32/nRF: " + r + " (seq " + o.sequence + ")", "warn");
+      } else if (o.tag === "PL_RESULT" && o.threshold) thr = o.threshold;
+      else if (o.tag === "ERROR") log(o.message, "bad");
+      else if (!o.tag && o.message) log(o.message, "warn");
+      break;
+  }
+  dirty = true;
+}
+
+function spark(id, hist) {
+  const c = $(id), w = c.clientWidth, h = c.clientHeight, x = c.getContext("2d");
+  c.width = w; c.height = h; x.clearRect(0, 0, w, h);
+  if (hist.length < 2) return;
+  const max = Math.max(1, ...hist.map(p => Math.max(p[0], p[2] || 0)));
+  const X = i => i * (w - 4) / (hist.length - 1) + 2, Y = v => h - 4 - v * (h - 8) / max;
+  x.strokeStyle = "#8aa0b3"; x.setLineDash([4, 4]); x.beginPath();
+  hist.forEach((p, i) => i ? x.lineTo(X(i), Y(p[2] || 0)) : x.moveTo(X(i), Y(p[2] || 0))); x.stroke();
+  x.setLineDash([]); x.strokeStyle = "#58a6ff"; x.lineWidth = 1.5; x.beginPath();
+  hist.forEach((p, i) => i ? x.lineTo(X(i), Y(p[0])) : x.moveTo(X(i), Y(p[0]))); x.stroke();
+  x.fillStyle = "#d29922"; hist.forEach((p, i) => { if (p[1]) x.fillRect(X(i) - 2, Y(p[0]) - 2, 4, 4); });
+}
+
+function render() {
+  requestAnimationFrame(render);
+  if (!dirty) return; dirty = false;
+  $("ex").textContent = st.exam + (st.id != null ? " #" + st.id : "");
+  $("ex").className = "big " + (st.exam === "진행 중" ? "ok" : "");
+  $("el").textContent = st.el != null ? fmt(st.el) : "-";
+  $("rm").textContent = st.el != null && st.exam === "진행 중" ? fmt(EXAM_MS - st.el) : "-";
+  const m = sen.metal, c = sen.coil;
+  const state = s => !s.last ? ["-", ""] : s.last.hit ? ["감지", "bad"] : s.last.valid ? ["정상", "ok"] : ["측정 실패", "warn"];
+  let [t, k] = state(m); $("m_s").textContent = t; $("m_s").className = "big " + k;
+  [t, k] = state(c); $("c_s").textContent = t; $("c_s").className = "big " + k;
+  $("m_n").textContent = m.n + " / " + m.v + " / " + m.h;
+  $("c_n").textContent = c.n + " / " + c.v + " / " + c.h;
+  $("c_e").textContent = (c.e ?? "-") + " / " + thr;
+  $("c_b").style.width = c.e == null ? "0" : Math.min(100, 100 * c.e / thr) + "%";
+  $("c_b").style.background = c.e != null && c.e >= thr ? "var(--bad)" : "var(--acc)";
+  wifi.forEach((w, i) => {
+    const o = w.last, el = $("w" + i);
+    if (!o) { el.textContent = "-"; el.className = "mut"; }
+    else if (!o.valid) { el.textContent = "무효 응답 (ESP32 상태는 통신 상태 참고)"; el.className = "warn"; }
+    else {
+      el.textContent = "count " + o.count + " · ba " + o.ba + " · " + (o.ready ? "기준 " + Number(o.baseline).toFixed(1) + " · 변화 " + Number(o.delta).toFixed(1) : "기준값 수집 중") + " · 이상 " + yn(o.unusual_activity);
+      el.className = o.unusual_activity ? "warn" : "";
+    }
+    spark("g" + i, w.hist);
+  });
+  const ok0 = wifi[0].last && wifi[0].last.valid;
+  $("h_esp").textContent = ok0 ? "정상" : (summary(err.esp) || "-");
+  $("h_esp").className = ok0 ? "ok" : "warn";
+  $("h_stm").textContent = summary(err.stm) || "없음";
+  const h = st.h;
+  $("h_rx").textContent = h ? h.uart_rx_bytes + "B / " + h.uart_errors + " / " + h.rx_overflows : "-";
+  $("h_drop").textContent = h ? (h.result_log_drops + h.debug_queue_drops + h.debug_rate_drops + h.debug_format_drops) + "줄" : "-";
+}
+requestAnimationFrame(render);
+
+function ui(on) {
+  ["bs", "be", "bd", "dl"].forEach(id => $(id).disabled = !on);
+  $("bc").textContent = on ? "연결 해제" : "Zybo 연결";
+  $("conn").textContent = on ? "연결됨 (115200)" : "연결 안 됨 · Zybo는 COM11";
+}
+async function send(ch) {
+  if (!writer) return;
+  try { await writer.write(new TextEncoder().encode(ch)); } catch (e) { log("전송 실패: " + e.message, "bad"); }
+}
+async function connect() {
+  if (port) { await reader?.cancel().catch(() => {}); return; }
+  if (!navigator.serial) { log("Web Serial을 쓸 수 없어요. Chrome/Edge에서, 안 되면 localhost 서버로 여세요.", "bad"); return; }
+  try { port = await navigator.serial.requestPort(); await port.open({baudRate: 115200}); }
+  catch (e) { port = undefined; if (e.name !== "NotFoundError") log("포트 열기 실패: " + e.message + " · 다른 프로그램이 COM11을 쓰고 있지 않은지 확인", "bad"); return; }
+  writer = port.writable.getWriter(); reader = port.readable.getReader(); ui(true); log("연결됨", "ok");
+  const dec = new TextDecoder(); let buf = "";
+  try {
+    for (;;) {
+      const {value, done} = await reader.read(); if (done) break;
+      buf += dec.decode(value, {stream: true});
+      let i;
+      while ((i = buf.indexOf("\n")) >= 0) {
+        const line = buf.slice(0, i).trim(); buf = buf.slice(i + 1);
+        if (!line) continue;
+        raw.push(line); if (raw.length > 300000) raw.shift();
+        try { handle(JSON.parse(line)); } catch (e) {}
+      }
+      if (buf.length > 8192) buf = "";
+    }
+  } catch (e) { log("수신 오류: " + e.message, "bad"); }
+  finally {
+    reader.releaseLock(); writer.releaseLock(); await port.close().catch(() => {});
+    port = reader = writer = undefined; ui(false); log("연결 해제");
+  }
+}
+$("bc").onclick = connect;
+$("bs").onclick = () => send("S");
+$("be").onclick = () => send("E");
+$("bd").onclick = () => send("D");
+$("dl").onchange = e => send(e.target.value);
+$("bl").onclick = () => {
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(new Blob([raw.join("\n") + "\n"], {type: "application/x-ndjson"}));
+  a.download = "zybo_" + new Date().toISOString().slice(0, 19).replace(/[-:T]/g, "") + ".jsonl";
+  a.click(); URL.revokeObjectURL(a.href);
+};
+window.addEventListener("resize", () => dirty = true);
+</script>
+</body>
+</html>
