@@ -6,4 +6,7 @@ config PROJECT3_CHANNEL
 config PROJECT3_TEST_BSSID
     string "Authorized test hotspot BSSID (aa:bb:cc:dd:ee:ff)"
     default ""
+config PROJECT3_TEST_SSID
+    string "Test hotspot SSID (used to learn the BSSID when the BSSID above is empty)"
+    default ""
 endmenu

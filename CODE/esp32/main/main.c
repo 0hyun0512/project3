@@ -29,6 +29,7 @@ static uint32_t salt;
 static portMUX_TYPE statistics_lock = portMUX_INITIALIZER_UNLOCKED;
 static unsigned observed, data_frames, dropped;
 static bool accepting;
+static bool learned; // jiho 12/6: hotspot BSSID known (fixed in menuconfig or learned from SSID beacon)
 
 static uint32_t alias(const uint8_t *mac) {
     if (!mac) return 0;
@@ -47,6 +48,18 @@ static void on_packet(void *data, wifi_promiscuous_pkt_type_t kind) {
         case WIFI_PKT_MGMT:
             if (len < 28) return;
             rx = frame + 4; tx = frame + 10; bssid = frame + 16;
+            // jiho 12/6: beacon (0x80) whose SSID equals the configured name -> remember its BSSID.
+            // Beacon body: 24 B header + 12 B fixed fields, then IE tag 0 (SSID) at offset 36.
+            if (!learned && CONFIG_PROJECT3_TEST_SSID[0] && frame[0] == 0x80 && len >= 38) {
+                const unsigned n = frame[37];
+                if (frame[36] == 0 && n == strlen(CONFIG_PROJECT3_TEST_SSID) && len >= 38 + n &&
+                    !memcmp(frame + 38, CONFIG_PROJECT3_TEST_SSID, n)) {
+                    portENTER_CRITICAL(&statistics_lock);
+                    memcpy(hotspot, bssid, 6);
+                    learned = true;
+                    portEXIT_CRITICAL(&statistics_lock);
+                }
+            }
             break;
         case WIFI_PKT_DATA:
             if (len < 28 || (frame[1] & 3) == 3) return;
@@ -66,7 +79,7 @@ static void on_packet(void *data, wifi_promiscuous_pkt_type_t kind) {
         default:
             return;
     }
-    if (memcmp(bssid, hotspot, 6)) return;
+    if (!learned || memcmp(bssid, hotspot, 6)) return;
     portENTER_CRITICAL(&statistics_lock);
     if (accepting) {
         ++observed;
@@ -103,7 +116,8 @@ static void monitor(void *unused) {
         unsigned granted = 0;
         if (uart_read_bytes(UART_NUM_1, &byte, 1, pdMS_TO_TICKS(50)) != 1) continue;
         granted = byte;
-        if (loaded != 6) {
+        if (loaded == 6) learned = true;
+        if (loaded != 6 && !CONFIG_PROJECT3_TEST_SSID[0]) {
             snprintf(line, sizeof line, "{\"kind\":\"rf_done\",\"grant\":%u,\"ok\":false,\"count\":0,\"dropped\":0}\n", granted);
             send_line(line);
             continue;
@@ -118,7 +132,13 @@ static void monitor(void *unused) {
         portENTER_CRITICAL(&statistics_lock);
         accepting = false;
         unsigned total = observed, data_count = data_frames, lost = dropped;
+        const bool known = learned;
         portEXIT_CRITICAL(&statistics_lock);
+        if (!known) { // jiho 12/6: no beacon with the configured SSID heard in this window
+            snprintf(line, sizeof line, "{\"kind\":\"rf_done\",\"grant\":%u,\"ok\":false,\"count\":0,\"dropped\":0}\n", granted);
+            send_line(line);
+            continue;
+        }
         Header header;
         while (xQueueReceive(queue, &header, 0) == pdTRUE) {
             xSemaphoreGive(permits);
