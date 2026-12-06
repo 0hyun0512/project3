@@ -8,6 +8,7 @@ Zybo의 공식 소스 위치는 **CODE/zybo**다. 기존 20초 스캔 main.c를 
 |---|---|
 | main.c | Cortex-A9 FreeRTOS 앱, ESP UART ISR, 코일/금속 요청, 시험 관리 |
 | wifi_trend.c / .h | 최신 packet/ap/rf_done JSON 구분, AP별 장시간 분석 |
+| debug_log.c / .h | 상세 로그 형식·대역폭 제한·비차단 UART 분할 전송 |
 | app_config.h | 주소·주기·시험 시간·실험 임계값 |
 | filter.v | 팀원 3개 병렬 FIR + 제곱 + 에너지 게이트, 원본 유지 |
 | build.tcl | PS/PL 연결 생성, 기본적으로 비트스트림 및 XSA까지 생성 |
@@ -67,7 +68,7 @@ source C:/fpga_projects/project3/CODE/zybo/build.tcl
 3. BSP: tick 1000Hz, 32비트 tick, preemption, dynamic allocation, mutex, notification, stream buffer, software timer 사용. FreeRTOS heap 최소 256KiB, priority 수 최소 6.
 4. `INCLUDE_vTaskDelay`, `INCLUDE_vTaskSuspend`, `INCLUDE_vTaskDelete`를 1로 설정한다. assert 권장. overflow/malloc hook을 켜면 hook 구현도 추가한다.
 5. stdin/stdout은 PS UART1로 설정한다. ISR GIC 우선순위 0xF0이 BSP의 FromISR 허용 범위인지 확인하고 별도의 GIC를 재초기화하지 않는다.
-6. Empty Application을 만든다. `main.c`, `wifi_trend.c`, `wifi_trend.h`, `app_config.h`를 앱의 `src/zybo/`에, `CODE/common` 헤더를 `src/common/`에 배치한다. 기존 템플릿 main은 제거하고 두 C 파일을 모두 빌드 대상에 포함한다.
+6. Empty Application을 만든다. `main.c`, `wifi_trend.c`, `wifi_trend.h`, `debug_log.c`, `debug_log.h`, `app_config.h`를 앱의 `src/zybo/`에, `CODE/common` 헤더를 `src/common/`에 배치한다. 기존 템플릿 main은 제거하고 세 C 파일을 모두 빌드 대상에 포함한다.
 7. GNU11 이상, `-Wall -Wextra`, 수학 라이브러리 `m`를 사용한다. 실수 printf가 가능한 libc 설정이 필요하다(nano 사용 시 `_printf_float` 옵션 확인).
 8. 정적 데이터/코드/heap/stack은 DDR에 배치한다. 앱 heap 256KiB, stack 64KiB를 시작값으로 사용할 수 있다. FreeRTOS heap과는 별도다.
 9. 플랫폼과 앱을 빌드하고 PS 초기화·비트스트림 다운로드를 포함해 JTAG 실행한다. 최종 Vitis 링크/보드 검증은 아직 필요하다.
@@ -88,10 +89,11 @@ PC UART 115200 8N1 명령:
 - `S`: 시험 시작, 기본 120분. 첫 요청 전 400ms 예열.
 - `E`: 종료와 분별 요약. 요약 완료 전 재시작은 거부.
 - `D`: 종료 상태에서 분별 요약 재출력.
+- `V` / `R` / `Q`: 일반 추적 / ESP 원문·PL 샘플별 상세 / 추가 추적 끄기. [UART 로그 안내](LOGGING.md) 참고.
 
 ESP32에는 300ms 주기로 W+grant를 요청한다. 응답이 늦으면 몰아서 요청하지 않는다. PS에는 전체 합계(slot=0) 및 AP 1/2별로 최근 128개 샘플과 최대 240분 요약을 저장한다. PC에서 JSONL을 저장해야 재부팅 후에도 기록이 남는다. SD 저장은 미구현이다.
 
-출력은 `ready`, `exam`, `wifi_trend`, `wifi_minute`, `exam_summary`, `sensor`, `debug`다. 기존 DASHBOARD는 20초 scan/token/wifi 이벤트를 기대하므로 새 장시간 이벤트에 대한 UI 연동은 별도로 필요하다. 먼저 시리얼 터미널로 검증한다.
+출력은 `ready`, `exam`, `wifi_trend`, `wifi_minute`, `exam_summary`, `sensor`, `debug`, `health`, `debug_config`다. 기존 DASHBOARD는 20초 scan/token/wifi 이벤트를 기대하므로 새 장시간 이벤트에 대한 UI 연동은 별도로 필요하다. 먼저 시리얼 터미널로 검증한다.
 
 ## 분석 의미와 남은 항목
 
@@ -110,3 +112,5 @@ ESP32에는 300ms 주기로 W+grant를 요청한다. 응답이 늦으면 몰아�
 핀 배선은 [CIRCUIT/README.md](../../CIRCUIT/README.md)를 따른다. ESP GPIO6 TX→JD2/T15, GPIO7 RX←JD1/T14, 공통 GND. nRF는 JC1/2/3/4/7, VCC 3.3V다. ESP와 Zybo는 자체 전원을 사용하고 전원 출력끼리 연결하지 않는다. GPIO7 스트래핑 영향은 실물 리셋 시험으로 확인해야 한다.
 
 [VALIDATION.md](VALIDATION.md)에 XSIM·PS 테스트·50MHz OOC 합성 결과와 미수행 범위를 기록했다. 보드 프리셋 DDR DQS 지연 Critical Warning을 임의로 0으로 바꾸지 않았다. 전체 Z7-20 비트스트림/XSA 생성과 내부 배치배선 타이밍은 통과했다. 외부 I/O delay 제약 보완, Vitis 전체 링크, 실제 DDR·보드 간 통신 시험은 남아 있다.
+
+상세 추적은 수신/센서 태스크에서 숫자 이벤트를 대기 없이 복사하고 Console에서 변환한다. PC 출력은 FIFO가 찼을 때 기다리지 않으며 상세 로그 예산은 기본 4096B/s다. 부족하면 로그를 생략하고 health에 기록한다. 초기화/통신/PL 처리 로그와 Vitis Watch의 boot_stage 설명은 [LOGGING.md](LOGGING.md)에 있다. 실물에서 영향 범위를 비교하는 시험은 남아 있다.

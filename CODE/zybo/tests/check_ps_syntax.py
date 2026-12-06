@@ -51,6 +51,6 @@ for name in ['uartlite','uartps','scugic']:
 cmd=[str(clang),'--target=armv7-none-eabi','-mcpu=cortex-a9','-std=gnu11','-fsyntax-only',
      '-Wall','-Wextra','-Werror','-Wno-missing-multilib','-Wno-unused-function','-isystem',str(libc)]
 for inc in includes:cmd+=['-I',str(inc)]
-cmd += [str(root/'main.c'),str(root/'wifi_trend.c')]
+cmd += [str(root/'main.c'),str(root/'wifi_trend.c'),str(root/'debug_log.c')]
 subprocess.run(cmd,check=True)
 print('PASS: Cortex-A9 C syntax and installed FreeRTOS/Xilinx API headers (synthetic BSP; no link)')

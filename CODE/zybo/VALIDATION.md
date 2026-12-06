@@ -45,3 +45,17 @@ OOC 타이밍은 HD.CLK_SRC 미지정에 대한 일반 경고가 있다. 최종 
 통합 경로에서 PS ARM 구문/API 검사와 AP JSON·추세 호스트 테스트를 다시 실행해 통과했다. 필터와 핀 배정은 변경하지 않았다. 최종 Vitis 링크 및 실물 시험은 여전히 미수행이다.
 
 전체 구현의 timing_summary에는 no_input_delay 2개와 no_output_delay 5개가 남아 있다. UART/nRF 외부 인터페이스의 지연 조건이 완전히 기술된 것은 아니므로 내부 타이밍 통과를 보드 간 타이밍 보증으로 해석하지 않는다. validation/system_timing_50mhz.rpt 및 system_utilization.rpt에 실제 전체 구현 보고서를 포함했다.
+
+## 상세 로그 변경 검증
+
+- ARM Cortex-A9 구문/API 검사에 debug_log.c를 포함하여 통과했다.
+- MSVC /W4 /WX의 debug formatter/transport 테스트 통과: token bucket 과부하/시각 wrap, TX FIFO full에서 즉시 복귀, 1~767바이트 기록의 분할·줄바꿈 보존, 원문 escape, 잘못된 UART 바이트, 출력 길이 제한.
+- 별도 Python JSON 파서로 모든 이벤트 JSONL, STM 부호 샘플과 PL 에너지 벡터를 검증했다.
+- 기존 Wi-Fi JSON/기준값/주기/누락/분 인덱스 테스트도 재실행해 통과했다.
+- 상세 로그는 Queue 대기 없이 고정 크기 이벤트로 캡처한다. ISR에서 출력/포맷을 하지 않는다. Console은 FIFO에 공간이 있을 때 최대 16바이트/tick만 쓴다. 새 상세 로그는 평균 4096B/s + 4096바이트 burst로 제한한다.
+- 핀, ESP/STM 규격, PL RTL/Tcl은 바꾸지 않아 비트스트림 재생성은 불필요하다. Vitis에는 debug_log.c/h를 추가하고 다시 빌드해야 한다.
+- 실제 보드에서 Q/V/R별 UART 오류·버퍼 넘침·보고 누락·응답 시간과 스택 여유를 비교하는 시험은 미수행이다. 메모리 복사/스케줄링 비용까지 0이라고 보장하지 않는다.
+
+재실행: Developer Command Prompt에서 tests 폴더 기준 `cl /nologo /W4 /WX /std:c11 /I.. /Fo.build\ test_debug_log.c ../debug_log.c /Fe:.build\test_debug_log.exe` 후 `.build\test_debug_log.exe > .build\debug.jsonl`, `python check_debug_json.py .build/debug.jsonl`.
+
+추가: double/sqrt/실수 printf를 사용하는 분석 태스크는 ARM CA9의 portTASK_USES_FLOATING_POINT()로 FPU 문맥 보존을 요청한다. TRACE 원문은 길이 초과 여부(truncated)와 byte escape 인코딩을 명시한다.

@@ -48,7 +48,7 @@ Zybo 코드는 **[CODE/zybo](CODE/zybo/README.md)** 한 곳만 사용합니다. 
 
 Z7-10은 10을 사용합니다. 결과 XSA는 CODE/zybo/build-20/project3.xsa입니다. 이전 XSA에는 UART IRQ 연결이 없어 사용할 수 없습니다. 새 XSA로 Vitis 플랫폼을 다시 생성하거나 갱신해야 합니다.
 
-Vitis에는 main.c 하나만이 아니라 wifi_trend.c/.h, app_config.h 및 CODE/common 헤더도 포함합니다. FreeRTOS tick 1kHz, heap 최소 256KiB, 수학 라이브러리 m, DDR 배치 등 전체 설정은 [Zybo 안내](CODE/zybo/README.md)에 있습니다.
+Vitis에는 main.c 하나만이 아니라 wifi_trend.c/.h, debug_log.c/.h, app_config.h 및 CODE/common 헤더도 포함합니다. FreeRTOS tick 1kHz, heap 최소 256KiB, 수학 라이브러리 m, DDR 배치 등 전체 설정은 [Zybo 안내](CODE/zybo/README.md)에 있습니다.
 
 ## 현재 데이터 흐름과 운용
 
@@ -62,3 +62,5 @@ Vitis에는 main.c 하나만이 아니라 wifi_trend.c/.h, app_config.h 및 CODE
 ## 검증 상태
 
 [검증 기록](CODE/zybo/VALIDATION.md)에 필터 XSIM 424입력, PS 파서/분석 테스트, ARM 구문 검사, 블록 연결 및 50MHz 필터 OOC 합성 타이밍 결과를 기록했습니다. 전체 Z7-20 배치배선·비트스트림·XSA 생성도 통과했습니다. 실제 Vitis BSP/앱 링크, 외부 I/O 지연 조건 보완 및 실물 통합 검증은 남아 있습니다. 보드 프리셋 DDR 경고도 기록했습니다.
+
+UART 상세 로그를 보려면 기본 V, 원문 포함 R, 추가 추적 끄기 Q를 사용합니다. 부팅/ESP/STM/PL 로그와 비차단 출력 정책은 [CODE/zybo/LOGGING.md](CODE/zybo/LOGGING.md)에 있습니다.

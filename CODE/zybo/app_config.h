@@ -19,6 +19,11 @@
 #define ALERT_CONSECUTIVE 3u
 #define COIL_PERIOD_MS 1000u
 #define COIL_ENERGY_THRESHOLD 57600u /* provisional; recalibrate for the supplied gated filter */
+#define DEBUG_DEFAULT_LEVEL 1u /* Q=0 off, V=1 flow/values, R=2 raw ESP/PL details */
+#define DEBUG_QUEUE_LENGTH 48u
+#define DEBUG_BYTES_PER_SECOND 4096u /* debug only; functional result JSON has priority */
+#define PC_TX_BYTES_PER_TICK 16u /* FIFO writes only, no busy-wait in a running task */
+#define DEBUG_HEALTH_MS 5000u
 /* D-009/D-010 AP slot and alias are parsed from the current 'ap' records.
  * TODO: add reported channel/boot identity; do not infer channel from packet samples.
  * TODO: window_seq/start_ms/end_ms/bytes/boot_id are not in the current rf_done protocol.
