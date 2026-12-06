@@ -2,70 +2,206 @@
 <html lang="ko">
 <head>
 <meta charset="utf-8">
-<title>EXAMSHIELD · Zybo 시험 감시</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>EXAMSHIELD 시험 감시</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+KR:wght@400;500;600;700&display=swap" rel="stylesheet">
 <style>
-:root{--bg:#0f1720;--card:#17212b;--line:#2a3846;--fg:#e6edf3;--mut:#8aa0b3;--ok:#3fb950;--warn:#d29922;--bad:#f85149;--acc:#58a6ff}
+/* OMR answer-sheet look: blue print ink for structure, black pen marks for data,
+   red only when something is detected. Works offline (falls back to Malgun Gothic). */
+:root{
+  --desk:#E9EDF2; --paper:#FFFFFF; --ink:#2C5AA0; --ink-soft:#BFD0EA; --ink-wash:#F1F5FC;
+  --pen:#1A1D24; --mut:#5E6878; --ok:#1E7F4F; --warn:#A86A12; --bad:#CF2E2A;
+  --f:"IBM Plex Sans KR","Malgun Gothic","Apple SD Gothic Neo",system-ui,sans-serif;
+}
 *{box-sizing:border-box}
-body{margin:0;font:14px/1.5 system-ui,"Malgun Gothic",sans-serif;background:var(--bg);color:var(--fg)}
-header{display:flex;gap:8px;align-items:center;padding:12px 16px;border-bottom:1px solid var(--line);flex-wrap:wrap}
-h1{font-size:18px;margin:0 12px 0 0}
-button,select{background:var(--card);color:var(--fg);border:1px solid var(--line);border-radius:6px;padding:6px 12px;cursor:pointer;font:inherit}
-button:disabled,select:disabled{opacity:.4;cursor:default}
-button.pri{background:var(--acc);border-color:var(--acc);color:#04111f}
-#conn{margin-left:auto;color:var(--mut)}
-main{display:grid;grid-template-columns:repeat(auto-fit,minmax(290px,1fr));gap:12px;padding:12px 16px}
-.card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:12px 14px}
-.card h2{font-size:14px;margin:0 0 6px;color:var(--mut);font-weight:500}
-.big{font-size:26px;font-weight:600}
-.mut{color:var(--mut)}.ok{color:var(--ok)}.warn{color:var(--warn)}.bad{color:var(--bad)}
-.row{display:flex;justify-content:space-between;gap:8px}
-.bar{height:8px;background:var(--line);border-radius:4px;overflow:hidden;margin:6px 0}
-.bar i{display:block;height:100%;background:var(--acc);width:0}
-canvas{width:100%;height:70px;display:block;margin-top:6px}
-#logc{grid-column:1/-1}
-#log{max-height:260px;overflow:auto;font:12px/1.5 Consolas,monospace}
+body{margin:0;background:var(--desk);color:var(--pen);font:15px/1.55 var(--f);font-variant-numeric:tabular-nums}
+button,select{font:inherit}
+:focus-visible{outline:3px solid var(--ink);outline-offset:2px}
+
+/* Top bar */
+header{display:flex;flex-wrap:wrap;align-items:center;gap:10px 14px;padding:14px 24px;background:var(--paper);border-bottom:2px solid var(--ink)}
+.brand{display:flex;align-items:baseline;gap:10px;margin-right:auto}
+.brand b{font-size:21px;font-weight:700;letter-spacing:.02em;color:var(--ink)}
+.brand span{color:var(--mut);font-size:14px}
+.tools{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
+.btn{border:1.5px solid var(--ink);background:var(--paper);color:var(--ink);border-radius:6px;padding:7px 14px;cursor:pointer;font-weight:600}
+.btn:hover:not(:disabled){background:var(--ink-wash)}
+.btn.solid{background:var(--ink);color:#fff}
+.btn.solid:hover:not(:disabled){background:#234a86}
+.btn:disabled,select:disabled{opacity:.35;cursor:default}
+.sep{width:1px;height:26px;background:var(--ink-soft);margin:0 4px}
+label.dbg{display:flex;align-items:center;gap:6px;color:var(--mut);font-size:14px}
+select{border:1.5px solid var(--ink-soft);border-radius:6px;padding:6px 8px;background:var(--paper);color:var(--pen)}
+#conn{display:flex;align-items:center;gap:8px;font-size:14px;color:var(--mut)}
+#conn::before{content:"";width:10px;height:10px;border-radius:50%;border:2px solid var(--mut)}
+#conn.on{color:var(--ok)}
+#conn.on::before{background:var(--ok);border-color:var(--ok)}
+
+main{max-width:1500px;margin:0 auto;padding:20px 24px 28px;display:grid;gap:16px;grid-template-columns:repeat(12,1fr)}
+.sheet{background:var(--paper);border:1.5px solid var(--ink);border-radius:4px;overflow:hidden}
+.sheet>h2{margin:0;padding:7px 14px;font-size:14px;font-weight:600;color:var(--ink);background:var(--ink-wash);border-bottom:1.5px solid var(--ink)}
+.sheet>h2 small{font-weight:400;color:var(--mut);margin-left:6px}
+.body{padding:14px}
+
+/* Exam clock + one timing mark per minute */
+#exam{grid-column:1/-1}
+.clock{display:grid;grid-template-columns:auto 1fr auto;align-items:end;gap:8px 32px;padding:18px 22px 10px}
+.state{font-size:18px;font-weight:600}
+.state small{display:block;font-size:14px;font-weight:400;color:var(--mut)}
+#rm{font-size:clamp(56px,8vw,104px);font-weight:600;line-height:1;letter-spacing:-.02em;text-align:center}
+#rm.idle{color:var(--ink-soft)}
+.side{text-align:right;color:var(--mut);font-size:14px}
+.side b{display:block;font-size:24px;font-weight:600;color:var(--pen)}
+.marks{padding:6px 22px 16px}
+#tm{display:grid;grid-template-columns:repeat(120,1fr);gap:2px;height:30px;align-items:end}
+#tm i{height:14px;border:1.5px solid var(--ink-soft);border-radius:1px}
+#tm i.done{background:var(--pen);border-color:var(--pen)}
+#tm i.now{background:var(--ink);border-color:var(--ink);height:22px}
+#tm i.warn{background:var(--warn);border-color:var(--warn);height:22px}
+#tm i.hit{background:var(--bad);border-color:var(--bad);height:30px}
+.scale{display:flex;justify-content:space-between;color:var(--mut);font-size:12px;margin-top:4px}
+.legend{display:flex;flex-wrap:wrap;gap:16px;color:var(--mut);font-size:13px;margin-top:8px}
+.legend span::before{content:"";display:inline-block;width:9px;height:12px;margin-right:6px;vertical-align:-1px;border-radius:1px}
+.legend .l-done::before{background:var(--pen)}
+.legend .l-warn::before{background:var(--warn)}
+.legend .l-hit::before{background:var(--bad)}
+
+/* Sensors: an OMR bubble that gets filled on detection */
+.sensor{grid-column:span 3}
+.verdict{display:flex;align-items:center;gap:14px;margin-bottom:12px}
+.bubble{width:46px;height:46px;flex:none;border-radius:50%;border:2.5px solid var(--ink-soft);display:grid;place-items:center;transition:background .25s,border-color .25s}
+.bubble::after{content:"";width:0;height:0;border-radius:50%;background:currentColor;transition:width .25s,height .25s}
+.bubble.ok{border-color:var(--ok);color:var(--ok)}
+.bubble.ok::after{width:12px;height:12px}
+.bubble.warn{border-color:var(--warn);color:var(--warn)}
+.bubble.warn::after{width:12px;height:12px}
+.bubble.bad{border-color:var(--bad);background:var(--bad);color:var(--bad)}
+.verdict b{font-size:28px;font-weight:700;line-height:1.1}
+.verdict b.ok{color:var(--ok)} .verdict b.warn{color:var(--warn)} .verdict b.bad{color:var(--bad)} .verdict b.mut{color:var(--mut)}
+.nums{display:grid;grid-template-columns:repeat(3,1fr);border-top:1px solid var(--ink-soft);padding-top:10px}
+.nums div{font-size:13px;color:var(--mut)}
+.nums div b{display:block;font-size:20px;font-weight:600;color:var(--pen)}
+.meter{position:relative;height:10px;background:var(--ink-wash);border:1px solid var(--ink-soft);border-radius:2px;margin:4px 0 6px}
+.meter i{position:absolute;inset:0 auto 0 0;width:0;background:var(--ink)}
+.meter i.over{background:var(--bad)}
+.meter::after{content:"";position:absolute;left:50%;top:-5px;bottom:-5px;width:2px;background:var(--pen)}
+.energy{display:flex;justify-content:space-between;font-size:13px;color:var(--mut);margin-bottom:10px}
+.energy b{color:var(--pen);font-weight:600}
+
+/* Wi-Fi: three rows of small multiples */
+#wifi{grid-column:span 6;grid-row:span 2;display:flex;flex-direction:column}
+.ap{flex:1;display:grid;grid-template-columns:92px 1fr;grid-template-rows:auto 1fr;gap:4px 14px;padding:12px 14px;border-bottom:1px solid var(--ink-soft)}
+.ap:last-child{border-bottom:0}
+.ap h3{margin:0;font-size:15px;font-weight:600;color:var(--ink);grid-row:span 2}
+.ap h3 small{display:block;font-size:12px;font-weight:400;color:var(--mut)}
+.ap .v{font-size:14px;color:var(--mut)}
+.ap .v b{color:var(--pen);font-weight:600;margin-right:12px}
+.ap .v.warn,.ap .v.warn b{color:var(--warn)}
+.plot{position:relative;min-height:60px}
+canvas{position:absolute;inset:0;width:100%;height:100%;display:block}
+
+#comm{grid-column:span 6}
+.rows div{display:flex;justify-content:space-between;gap:12px;padding:7px 0;border-bottom:1px dashed var(--ink-soft);font-size:14px}
+.rows div:last-child{border-bottom:0}
+.rows span:first-child{color:var(--mut)}
+.rows span:last-child{font-weight:600;text-align:right}
+.ok{color:var(--ok)} .warn{color:var(--warn)} .bad{color:var(--bad)} .mut{color:var(--mut)}
+
+#events{grid-column:1/-1}
+#log{max-height:280px;overflow:auto;padding:4px 14px 10px;font-size:14px}
+#log div{display:grid;grid-template-columns:70px 1fr;gap:10px;padding:5px 0 5px 10px;border-left:3px solid var(--ink-soft);margin:4px 0}
+#log time{color:var(--mut)}
+#log .ok{border-left-color:var(--ok);color:var(--pen)}
+#log .warn{border-left-color:var(--warn);color:var(--warn)}
+#log .bad{border-left-color:var(--bad);color:var(--bad);font-weight:600}
+#log:empty::before{content:"보드를 연결하면 시험 시작, 감지, 오류 기록이 여기에 쌓여요.";color:var(--mut);display:block;padding:8px 0}
+
+@media (max-width:1100px){.sensor{grid-column:span 6}#wifi,#comm{grid-column:1/-1;grid-row:auto}}
+@media (max-width:640px){
+  main{padding:12px;gap:12px}.sensor{grid-column:1/-1}
+  .clock{grid-template-columns:1fr;text-align:left}.side{text-align:left}#rm{text-align:left}
+  #tm{gap:1px}
+}
+@media (prefers-reduced-motion:reduce){*{transition:none!important}}
 </style>
 </head>
 <body>
 <header>
-  <h1>EXAMSHIELD · Zybo 시험 감시</h1>
-  <button id="bc" class="pri">Zybo 연결</button>
-  <button id="bs" disabled>시험 시작</button>
-  <button id="be" disabled>시험 종료</button>
-  <button id="bd" disabled>요약 다시</button>
-  <label class="mut">보드 디버그
-    <select id="dl" disabled><option value="Q">끄기</option><option value="V" selected>보통</option><option value="R">상세</option></select>
-  </label>
-  <button id="bl">기록 저장</button>
-  <span id="conn">연결 안 됨 · Zybo는 COM11</span>
+  <div class="brand"><b>EXAMSHIELD</b><span>시험장 부정행위 기기 감시</span></div>
+  <div class="tools">
+    <button id="bc" class="btn solid">Zybo 연결</button>
+    <span class="sep"></span>
+    <button id="bs" class="btn" disabled>시험 시작</button>
+    <button id="be" class="btn" disabled>시험 종료</button>
+    <button id="bd" class="btn" disabled>요약 다시 받기</button>
+    <span class="sep"></span>
+    <label class="dbg">보드 디버그
+      <select id="dl" disabled><option value="Q">끄기</option><option value="V" selected>보통</option><option value="R">상세</option></select>
+    </label>
+    <button id="bl" class="btn">기록 저장</button>
+  </div>
+  <span id="conn">연결 안 됨 (Zybo는 COM11)</span>
 </header>
+
 <main>
-  <section class="card"><h2>시험</h2>
-    <div class="big" id="ex">대기</div>
-    <div class="row"><span class="mut">경과</span><span id="el">-</span></div>
-    <div class="row"><span class="mut">남은 시간 (120분 기준)</span><span id="rm">-</span></div>
+  <section class="sheet" id="exam">
+    <h2>시험 시간 <small>120분 기준</small></h2>
+    <div class="clock">
+      <div class="state"><span id="ex">대기</span><small id="exs">시험 시작을 누르면 기록이 시작돼요</small></div>
+      <div id="rm" class="idle">2:00:00</div>
+      <div class="side">경과<b id="el">-</b></div>
+    </div>
+    <div class="marks">
+      <div id="tm" aria-label="1분마다 한 칸씩 채워지는 시험 진행 표시"></div>
+      <div class="scale"><span>0분</span><span>30분</span><span>60분</span><span>90분</span><span>120분</span></div>
+      <div class="legend"><span class="l-done">지난 1분</span><span class="l-warn">Wi-Fi 이상 활동이 있던 분</span><span class="l-hit">기기가 감지된 분</span></div>
+    </div>
   </section>
-  <section class="card"><h2>금속 센서 (STM32·UNO)</h2>
-    <div class="big" id="m_s">-</div>
-    <div class="row"><span class="mut">측정 / 유효 / 감지</span><span id="m_n">0 / 0 / 0</span></div>
+
+  <section class="sheet sensor">
+    <h2>금속 센서 <small>STM32, UNO</small></h2>
+    <div class="body">
+      <div class="verdict"><div class="bubble" id="m_bub"></div><b id="m_s" class="mut">대기</b></div>
+      <div class="nums"><div>측정<b id="m_n0">0</b></div><div>유효<b id="m_n1">0</b></div><div>감지<b id="m_n2">0</b></div></div>
+    </div>
   </section>
-  <section class="card"><h2>코일 센서 (PL 필터 에너지)</h2>
-    <div class="big" id="c_s">-</div>
-    <div class="bar"><i id="c_b"></i></div>
-    <div class="row"><span class="mut">에너지 / 임계값</span><span id="c_e">- / 57600</span></div>
-    <div class="row"><span class="mut">측정 / 유효 / 감지</span><span id="c_n">0 / 0 / 0</span></div>
+
+  <section class="sheet sensor">
+    <h2>코일 센서 <small>PL 필터 에너지</small></h2>
+    <div class="body">
+      <div class="verdict"><div class="bubble" id="c_bub"></div><b id="c_s" class="mut">대기</b></div>
+      <div class="meter" title="가운데 선이 임계값"><i id="c_b"></i></div>
+      <div class="energy"><span>에너지 <b id="c_e">-</b></span><span>임계값 <b id="c_t">57,600</b></span></div>
+      <div class="nums"><div>측정<b id="c_n0">0</b></div><div>유효<b id="c_n1">0</b></div><div>감지<b id="c_n2">0</b></div></div>
+    </div>
   </section>
-  <section class="card"><h2>Wi-Fi 합계</h2><div id="w0">-</div><canvas id="g0"></canvas></section>
-  <section class="card"><h2>Wi-Fi 핫스팟 1</h2><div id="w1">-</div><canvas id="g1"></canvas></section>
-  <section class="card"><h2>Wi-Fi 핫스팟 2</h2><div id="w2">-</div><canvas id="g2"></canvas></section>
-  <section class="card"><h2>통신 상태</h2>
-    <div class="row"><span class="mut">ESP32 응답</span><span id="h_esp">-</span></div>
-    <div class="row"><span class="mut">STM32/nRF 오류</span><span id="h_stm">없음</span></div>
-    <div class="row"><span class="mut">ESP 수신 / UART 오류 / 넘침</span><span id="h_rx">-</span></div>
-    <div class="row"><span class="mut">로그 손실</span><span id="h_drop">-</span></div>
+
+  <section class="sheet" id="wifi">
+    <h2>Wi-Fi 활동 <small>파선은 기준값, 주황 점은 이상 활동</small></h2>
+    <div class="ap"><h3>합계<small>두 핫스팟</small></h3><div class="v" id="w0">-</div><div class="plot"><canvas id="g0"></canvas></div></div>
+    <div class="ap"><h3>핫스팟 1</h3><div class="v" id="w1">-</div><div class="plot"><canvas id="g1"></canvas></div></div>
+    <div class="ap"><h3>핫스팟 2</h3><div class="v" id="w2">-</div><div class="plot"><canvas id="g2"></canvas></div></div>
   </section>
-  <section class="card" id="logc"><h2>이벤트</h2><div id="log"></div></section>
+
+  <section class="sheet" id="comm">
+    <h2>통신 상태</h2>
+    <div class="body rows">
+      <div><span>ESP32 응답</span><span id="h_esp">-</span></div>
+      <div><span>STM32·nRF 오류</span><span id="h_stm">없음</span></div>
+      <div><span>ESP 수신량</span><span id="h_rx">-</span></div>
+      <div><span>UART 오류 / 버퍼 넘침</span><span id="h_err">-</span></div>
+      <div><span>로그 손실</span><span id="h_drop">-</span></div>
+    </div>
+  </section>
+
+  <section class="sheet" id="events">
+    <h2>이벤트 기록 <small>최근 200개</small></h2>
+    <div id="log"></div>
+  </section>
 </main>
+
 <script>
 const $ = id => document.getElementById(id);
 const EXAM_MS = 120 * 60 * 1000;
@@ -74,25 +210,35 @@ const STM_REASON = {1: "송신 실패", 2: "응답 시간 초과", 3: "센서 �
 let port, reader, writer, dirty = true, thr = 57600;
 const raw = [];
 const st = {exam: "대기", id: null, el: null, h: null};
-let sen, wifi, err;
+let sen, wifi, err, marks;
+const N = n => Number(n).toLocaleString("ko-KR");
+
+for (let i = 0; i < 120; i++) $("tm").appendChild(document.createElement("i"));
+
 function reset() {
   sen = {metal: {n: 0, v: 0, h: 0, last: null}, coil: {n: 0, v: 0, h: 0, last: null, e: null}};
   wifi = [0, 1, 2].map(() => ({hist: [], last: null}));
   err = {esp: {}, stm: {}};
+  marks = new Map(); // minute -> "warn" | "hit"
   dirty = true;
 }
 reset();
 
+function mark(kind) {
+  if (st.exam !== "진행 중" || st.el == null) return;
+  const m = Math.min(119, Math.floor(st.el / 60000));
+  if (kind === "hit" || !marks.has(m)) marks.set(m, kind);
+}
+
 function log(text, cls = "") {
-  const d = document.createElement("div");
-  d.className = cls;
-  d.textContent = new Date().toLocaleTimeString() + "  " + text;
+  const d = document.createElement("div"), t = document.createElement("time"), s = document.createElement("span");
+  d.className = cls; const n = new Date(); t.textContent = [n.getHours(), n.getMinutes(), n.getSeconds()].map(v => String(v).padStart(2, "0")).join(":"); s.textContent = text;
+  d.append(t, s);
   const L = $("log");
   L.prepend(d);
   while (L.children.length > 200) L.lastChild.remove();
 }
-const slotName = s => s === 0 ? "합계" : "핫스팟" + s;
-const yn = b => b ? "O" : "X";
+const slotName = s => s === 0 ? "합계" : "핫스팟 " + s;
 const fmt = ms => { const s = Math.max(0, Math.floor(ms / 1000)); return Math.floor(s / 3600) + ":" + String(Math.floor(s / 60) % 60).padStart(2, "0") + ":" + String(s % 60).padStart(2, "0"); };
 const summary = o => Object.entries(o).map(([k, v]) => k + " " + v + "회").join(", ");
 
@@ -109,18 +255,18 @@ function handle(o) {
       const s = sen[o.sensor]; if (!s) break;
       s.n++; if (o.valid) s.v++; s.last = o;
       if (o.sensor === "coil" && o.valid) s.e = o.energy;
-      if (o.hit) { s.h++; log((o.sensor === "coil" ? "코일 감지! 에너지 " + o.energy : "금속 감지!"), "bad"); }
+      if (o.hit) { s.h++; mark("hit"); log(o.sensor === "coil" ? "코일 센서가 기기를 감지했어요 (에너지 " + N(o.energy) + ")" : "금속 센서가 기기를 감지했어요", "bad"); }
       break;
     }
     case "wifi_trend": {
       const w = wifi[o.slot]; if (!w) break;
       w.last = o;
       if (o.valid) { w.hist.push([o.count, o.unusual_activity, o.baseline]); if (w.hist.length > 150) w.hist.shift(); }
-      if (o.unusual_activity) log("Wi-Fi " + slotName(o.slot) + " 이상 활동 · count " + o.count + " (기준 대비 +" + Number(o.delta).toFixed(1) + ")", "warn");
+      if (o.unusual_activity) { mark("warn"); log("Wi-Fi " + slotName(o.slot) + " 이상 활동: 프레임 " + o.count + "개 (기준보다 +" + Number(o.delta).toFixed(1) + ")", "warn"); }
       break;
     }
     case "health": st.h = o; break;
-    case "exam_summary": log("시험 요약 #" + o.exam_id + " · 보고 " + o.reports + ", 유효 " + o.valid + ", 무효 " + o.invalid, "ok"); break;
+    case "exam_summary": log("시험 요약 #" + o.exam_id + ": 보고 " + o.reports + "회 (유효 " + o.valid + ", 무효 " + o.invalid + ")", "ok"); break;
     case "debug_config": log("보드 디버그 레벨 " + o.level); break;
     case "fatal": log("치명적 오류: " + o.message, "bad"); break;
     case "debug":
@@ -129,7 +275,7 @@ function handle(o) {
         err.esp[r] = (err.esp[r] || 0) + 1;
       } else if (o.tag === "STM_ERROR") {
         const r = STM_REASON[o.reason] || ("코드 " + o.reason);
-        err.stm[r] = (err.stm[r] || 0) + 1; log("STM32/nRF: " + r + " (seq " + o.sequence + ")", "warn");
+        err.stm[r] = (err.stm[r] || 0) + 1; log("STM32·nRF: " + r + " (seq " + o.sequence + ")", "warn");
       } else if (o.tag === "PL_RESULT" && o.threshold) thr = o.threshold;
       else if (o.tag === "ERROR") log(o.message, "bad");
       else if (!o.tag && o.message) log(o.message, "warn");
@@ -139,58 +285,83 @@ function handle(o) {
 }
 
 function spark(id, hist) {
-  const c = $(id), w = c.clientWidth, h = c.clientHeight, x = c.getContext("2d");
-  c.width = w; c.height = h; x.clearRect(0, 0, w, h);
+  const c = $(id), r = devicePixelRatio || 1, w = c.clientWidth, h = c.clientHeight, x = c.getContext("2d");
+  c.width = w * r; c.height = h * r; x.setTransform(r, 0, 0, r, 0, 0); x.clearRect(0, 0, w, h);
+  x.strokeStyle = "#BFD0EA"; x.lineWidth = 1; x.beginPath(); x.moveTo(0, h - .5); x.lineTo(w, h - .5); x.stroke();
   if (hist.length < 2) return;
   const max = Math.max(1, ...hist.map(p => Math.max(p[0], p[2] || 0)));
-  const X = i => i * (w - 4) / (hist.length - 1) + 2, Y = v => h - 4 - v * (h - 8) / max;
-  x.strokeStyle = "#8aa0b3"; x.setLineDash([4, 4]); x.beginPath();
+  const X = i => i * (w - 6) / (hist.length - 1) + 3, Y = v => h - 4 - v * (h - 10) / max;
+  x.strokeStyle = "#5E6878"; x.setLineDash([4, 4]); x.beginPath();
   hist.forEach((p, i) => i ? x.lineTo(X(i), Y(p[2] || 0)) : x.moveTo(X(i), Y(p[2] || 0))); x.stroke();
-  x.setLineDash([]); x.strokeStyle = "#58a6ff"; x.lineWidth = 1.5; x.beginPath();
+  x.setLineDash([]); x.strokeStyle = "#2C5AA0"; x.lineWidth = 2; x.lineJoin = "round"; x.beginPath();
   hist.forEach((p, i) => i ? x.lineTo(X(i), Y(p[0])) : x.moveTo(X(i), Y(p[0]))); x.stroke();
-  x.fillStyle = "#d29922"; hist.forEach((p, i) => { if (p[1]) x.fillRect(X(i) - 2, Y(p[0]) - 2, 4, 4); });
+  x.fillStyle = "#A86A12"; hist.forEach((p, i) => { if (p[1]) { x.beginPath(); x.arc(X(i), Y(p[0]), 3.5, 0, 7); x.fill(); } });
 }
 
 function render() {
   requestAnimationFrame(render);
   if (!dirty) return; dirty = false;
+  const running = st.exam === "진행 중";
   $("ex").textContent = st.exam + (st.id != null ? " #" + st.id : "");
-  $("ex").className = "big " + (st.exam === "진행 중" ? "ok" : "");
+  $("ex").className = running ? "ok" : "";
+  $("exs").textContent = running ? "남은 시간" : st.exam === "종료" ? "시험이 끝났어요" : "시험 시작을 누르면 기록이 시작돼요";
   $("el").textContent = st.el != null ? fmt(st.el) : "-";
-  $("rm").textContent = st.el != null && st.exam === "진행 중" ? fmt(EXAM_MS - st.el) : "-";
+  $("rm").textContent = st.el != null && running ? fmt(EXAM_MS - st.el) : "2:00:00";
+  $("rm").className = running ? "" : "idle";
+  const done = st.el == null ? 0 : Math.min(120, Math.floor(st.el / 60000));
+  [...$("tm").children].forEach((t, i) => {
+    t.className = marks.get(i) || (i < done ? "done" : running && i === done ? "now" : "");
+  });
+
   const m = sen.metal, c = sen.coil;
-  const state = s => !s.last ? ["-", ""] : s.last.hit ? ["감지", "bad"] : s.last.valid ? ["정상", "ok"] : ["측정 실패", "warn"];
-  let [t, k] = state(m); $("m_s").textContent = t; $("m_s").className = "big " + k;
-  [t, k] = state(c); $("c_s").textContent = t; $("c_s").className = "big " + k;
-  $("m_n").textContent = m.n + " / " + m.v + " / " + m.h;
-  $("c_n").textContent = c.n + " / " + c.v + " / " + c.h;
-  $("c_e").textContent = (c.e ?? "-") + " / " + thr;
-  $("c_b").style.width = c.e == null ? "0" : Math.min(100, 100 * c.e / thr) + "%";
-  $("c_b").style.background = c.e != null && c.e >= thr ? "var(--bad)" : "var(--acc)";
+  const state = s => !s.last ? ["대기", "mut", ""] : s.last.hit ? ["감지", "bad", "bad"] : s.last.valid ? ["정상", "ok", "ok"] : ["측정 실패", "warn", "warn"];
+  for (const [p, s] of [["m", m], ["c", c]]) {
+    const [t, k, b] = state(s);
+    $(p + "_s").textContent = t; $(p + "_s").className = k; $(p + "_bub").className = "bubble " + b;
+    $(p + "_n0").textContent = N(s.n); $(p + "_n1").textContent = N(s.v); $(p + "_n2").textContent = N(s.h);
+    $(p + "_n2").className = s.h ? "bad" : "";
+  }
+  $("c_e").textContent = c.e == null ? "-" : N(c.e);
+  $("c_t").textContent = N(thr);
+  $("c_b").style.width = c.e == null ? "0" : Math.min(100, 50 * c.e / thr) + "%";
+  $("c_b").className = c.e != null && c.e >= thr ? "over" : "";
+
   wifi.forEach((w, i) => {
     const o = w.last, el = $("w" + i);
-    if (!o) { el.textContent = "-"; el.className = "mut"; }
-    else if (!o.valid) { el.textContent = "무효 응답 (ESP32 상태는 통신 상태 참고)"; el.className = "warn"; }
+    if (!o) { el.textContent = "아직 보고 없음"; el.className = "v"; }
+    else if (!o.valid) { el.textContent = "무효 응답 (원인은 통신 상태 참고)"; el.className = "v warn"; }
     else {
-      el.textContent = "count " + o.count + " · ba " + o.ba + " · " + (o.ready ? "기준 " + Number(o.baseline).toFixed(1) + " · 변화 " + Number(o.delta).toFixed(1) : "기준값 수집 중") + " · 이상 " + yn(o.unusual_activity);
-      el.className = o.unusual_activity ? "warn" : "";
+      el.innerHTML = "";
+      const add = (label, val) => { el.append(label + " "); const b = document.createElement("b"); b.textContent = val; el.append(b); };
+      add("프레임", o.count); add("BA", o.ba);
+      if (o.ready) { add("기준", Number(o.baseline).toFixed(1)); add("변화", (o.delta >= 0 ? "+" : "") + Number(o.delta).toFixed(1)); }
+      else el.append("기준값 수집 중");
+      if (o.unusual_activity) el.append("(이상 활동)");
+      el.className = "v" + (o.unusual_activity ? " warn" : "");
     }
     spark("g" + i, w.hist);
   });
+
   const ok0 = wifi[0].last && wifi[0].last.valid;
   $("h_esp").textContent = ok0 ? "정상" : (summary(err.esp) || "-");
-  $("h_esp").className = ok0 ? "ok" : "warn";
+  $("h_esp").className = ok0 ? "ok" : (Object.keys(err.esp).length ? "warn" : "");
   $("h_stm").textContent = summary(err.stm) || "없음";
+  $("h_stm").className = Object.keys(err.stm).length ? "warn" : (st.h ? "ok" : "");
   const h = st.h;
-  $("h_rx").textContent = h ? h.uart_rx_bytes + "B / " + h.uart_errors + " / " + h.rx_overflows : "-";
-  $("h_drop").textContent = h ? (h.result_log_drops + h.debug_queue_drops + h.debug_rate_drops + h.debug_format_drops) + "줄" : "-";
+  $("h_rx").textContent = h ? N(h.uart_rx_bytes) + " B" : "-";
+  $("h_err").textContent = h ? h.uart_errors + " / " + h.rx_overflows : "-";
+  $("h_err").className = h && (h.uart_errors || h.rx_overflows) ? "warn" : "";
+  const lost = h ? h.result_log_drops + h.debug_queue_drops + h.debug_rate_drops + h.debug_format_drops : null;
+  $("h_drop").textContent = h ? lost + "줄" : "-";
+  $("h_drop").className = lost ? "warn" : "";
 }
 requestAnimationFrame(render);
 
 function ui(on) {
   ["bs", "be", "bd", "dl"].forEach(id => $(id).disabled = !on);
   $("bc").textContent = on ? "연결 해제" : "Zybo 연결";
-  $("conn").textContent = on ? "연결됨 (115200)" : "연결 안 됨 · Zybo는 COM11";
+  $("conn").textContent = on ? "연결됨 (115200 bps)" : "연결 안 됨 (Zybo는 COM11)";
+  $("conn").className = on ? "on" : "";
 }
 async function send(ch) {
   if (!writer) return;
@@ -198,10 +369,10 @@ async function send(ch) {
 }
 async function connect() {
   if (port) { await reader?.cancel().catch(() => {}); return; }
-  if (!navigator.serial) { log("Web Serial을 쓸 수 없어요. Chrome/Edge에서, 안 되면 localhost 서버로 여세요.", "bad"); return; }
+  if (!navigator.serial) { log("이 브라우저는 시리얼 포트를 열 수 없어요. Chrome이나 Edge로 여세요.", "bad"); return; }
   try { port = await navigator.serial.requestPort(); await port.open({baudRate: 115200}); }
-  catch (e) { port = undefined; if (e.name !== "NotFoundError") log("포트 열기 실패: " + e.message + " · 다른 프로그램이 COM11을 쓰고 있지 않은지 확인", "bad"); return; }
-  writer = port.writable.getWriter(); reader = port.readable.getReader(); ui(true); log("연결됨", "ok");
+  catch (e) { port = undefined; if (e.name !== "NotFoundError") log("포트를 열지 못했어요: " + e.message + ". 다른 프로그램이 COM11을 쓰고 있으면 닫고 다시 연결하세요.", "bad"); return; }
+  writer = port.writable.getWriter(); reader = port.readable.getReader(); ui(true); log("Zybo에 연결됐어요", "ok");
   const dec = new TextDecoder(); let buf = "";
   try {
     for (;;) {
@@ -219,7 +390,7 @@ async function connect() {
   } catch (e) { log("수신 오류: " + e.message, "bad"); }
   finally {
     reader.releaseLock(); writer.releaseLock(); await port.close().catch(() => {});
-    port = reader = writer = undefined; ui(false); log("연결 해제");
+    port = reader = writer = undefined; ui(false); log("연결을 끊었어요");
   }
 }
 $("bc").onclick = connect;

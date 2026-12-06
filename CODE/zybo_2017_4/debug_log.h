@@ -7,7 +7,8 @@
 enum { DEBUG_RAW_SIZE=256, DEBUG_LINE_SIZE=768 };
 typedef enum {
     DBG_TASK, DBG_UART_TX, DBG_UART_DONE, DBG_UART_ERROR, DBG_AP,
-    DBG_STM_TX, DBG_STM_RX, DBG_STM_ERROR, DBG_PL, DBG_RAW
+    DBG_STM_TX, DBG_STM_RX, DBG_STM_ERROR, DBG_PL, DBG_RAW,
+    DBG_NRF_DIAG, DBG_STM_STATS /* local 2017.4 additions: nRF register snapshot, STM32 link statistics */
 } DebugCode;
 typedef struct {
     uint32_t ms;

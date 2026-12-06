@@ -138,7 +138,7 @@ static void radio_ce(int enabled) { radio_pins(CE,enabled?CE:0); }
 static void radio_wait_ms(unsigned ms) { vTaskDelay(pdMS_TO_TICKS(ms)+1); }
 static bool measurement(const RadioPacket *request,RadioPacket *reply) {
     unsigned mismatched=0;
-    if (!radio_send(request)) {
+    if (radio_send(request)!=RADIO_ACK_OK) { /* radio.h now returns RadioTxResult (0 = ACK_OK) */
         trace_values(1,DBG_STM_ERROR,1,request->sequence,request->mode,0,0,0);return false;
     }
     radio_listen(); const TickType_t start=xTaskGetTickCount();

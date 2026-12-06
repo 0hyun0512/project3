@@ -4,7 +4,15 @@
  *  - xStreamBufferBytesAvailable       -> uxQueueMessagesWaiting
  *  - xPortInstallInterruptHandler etc. -> XScuGic_Connect on the FreeRTOS 9 port GIC instance
  *  - every task calls portTASK_USES_FLOATING_POINT(): this BSP gives tasks no FPU context by default
- *    (configUSE_TASK_FPU_SUPPORT=1), and compiler/newlib may use VFP registers for copies. */
+ *    (configUSE_TASK_FPU_SUPPORT=1), and compiler/newlib may use VFP registers for copies.
+ * Local debug additions (2026-12-06, behaviour unchanged): STM_RX/STM_ERROR carry reply/wait time, poll count and
+ * RPD hits (nRF channel power > -64 dBm while listening); NRF_DIAG dumps the Zybo nRF registers after radio_init and
+ * on the 1st and every 10th consecutive timeout; STM_STATS summarises every 10 requests; ignored S/E/D commands
+ * are reported as CMD lines.
+ * nRF auto-ACK (team common/radio.h: EN_AA=1, SETUP_RETR=0x3F, radio_send returns RadioTxResult):
+ * the request is retransmitted until the STM32 ACKs it. The Zybo listens for the reply even without an ACK
+ * (ACK lost, or an STM32 built without auto-ACK), and after a reply keeps RX on for RADIO_ACK_RX_GUARD_MS
+ * so the STM32's retries still get our ACK. STM_RX/STM_ERROR report tx_result and tx_retries (ARC_CNT). */
 /* FreeRTOS application for Cortex-A9 core 0. See README.md for BSP requirements. */
 #include <stdbool.h>
 #include <stdint.h>
@@ -145,25 +153,74 @@ static void radio_transfer(uint8_t *data,unsigned size) {
 }
 static void radio_ce(int enabled) { radio_pins(CE,enabled?CE:0); }
 static void radio_wait_ms(unsigned ms) { vTaskDelay(pdMS_TO_TICKS(ms)+1); }
+/* STM32 link statistics, owned by coil_task only (debug output; no effect on measurement). */
+typedef struct { uint32_t requests,replies,timeouts,invalid,tx_failed,tx_retries,reply_ms_sum,reply_ms_max,polls,rpd_hits; } StmWindow;
+static StmWindow stm_window;
+static uint32_t stm_streak,stm_streak_max,stm_exam_requests,stm_exam_replies,stm_last_reply_ms;
+static void nrf_snapshot(uint32_t sequence) {
+    uint8_t address[6]={0x0a,0xff,0xff,0xff,0xff,0xff}; /* R_REGISTER RX_ADDR_P0, 5 bytes */
+    radio_transfer(address,sizeof address);
+    DebugEvent event={0};event.code=DBG_NRF_DIAG;
+    event.a=sequence;event.b=radio_read(0x00);event.c=radio_read(0x05);event.d=radio_read(0x07);
+    event.e=radio_read(0x17);event.f=stm_streak;
+    event.payload.pl.values[0]=radio_read(0x06);event.payload.pl.values[1]=radio_read(0x11);
+    event.payload.pl.values[2]=radio_read(0x01);event.payload.pl.values[3]=radio_read(0x02);
+    event.payload.pl.values[4]=memcmp(address+1,"EXAM3",5)==0;
+    event.payload.pl.values[5]=radio_read(0x04);event.payload.pl.values[6]=radio_read(0x08); /* SETUP_RETR, OBSERVE_TX */
+    trace_push(1,&event);
+}
+static void stm_stats_flush(void) {
+    StmWindow *w=&stm_window;
+    if(w->requests<10u)return;
+    DebugEvent event={0};event.code=DBG_STM_STATS;
+    event.a=w->requests;event.b=w->replies;event.c=w->timeouts;event.d=w->invalid;
+    event.e=w->replies?w->reply_ms_sum/w->replies:0;event.f=w->reply_ms_max;
+    event.payload.pl.values[0]=w->tx_failed;event.payload.pl.values[1]=w->polls?w->rpd_hits*100u/w->polls:0;
+    event.payload.pl.values[2]=stm_streak;event.payload.pl.values[3]=stm_streak_max;
+    event.payload.pl.values[4]=stm_exam_requests;event.payload.pl.values[5]=stm_exam_replies;
+    event.payload.pl.values[6]=w->tx_retries;
+    trace_push(1,&event);
+    memset(w,0,sizeof *w);
+}
 static bool measurement(const RadioPacket *request,RadioPacket *reply) {
-    unsigned mismatched=0;
-    if (!radio_send(request)) {
-        trace_values(1,DBG_STM_ERROR,1,request->sequence,request->mode,0,0,0);return false;
-    }
+    unsigned mismatched=0; uint32_t polls=0,rpd_hits=0;
+    ++stm_window.requests;++stm_exam_requests;
+    const RadioTxResult tx=radio_send(request);
+    const uint32_t acked=tx==RADIO_ACK_OK;
+    const uint32_t retries=radio_read(0x08)&0x0fu; /* OBSERVE_TX ARC_CNT: retransmissions of this request */
+    stm_window.tx_retries+=retries;
+    if(!acked)++stm_window.tx_failed;
+    /* Listen even without an ACK: the request may have arrived and only the ACK was lost,
+     * and an STM32 built without auto-ACK still answers. */
     radio_listen(); const TickType_t start=xTaskGetTickCount();
     while (xTaskGetTickCount()-start<pdMS_TO_TICKS(550)) {
+        ++polls; if (radio_read(0x09)&1u) ++rpd_hits; /* RPD: power > -64 dBm on channel 76 (includes our own reply) */
         if (radio_receive(reply)) {
             if(reply->type==RADIO_RESULT && reply->session==request->session &&
                reply->sequence==request->sequence && reply->mode==request->mode) {
+                const uint32_t waited=ticks_ms(xTaskGetTickCount()-start);
+                radio_wait_ms(RADIO_ACK_RX_GUARD_MS); /* stay in RX: our auto-ACK may have been lost, let the STM32 retry */
                 radio_ce(0);
-                DebugEvent event={0};event.code=DBG_STM_RX;event.payload.radio=*reply;trace_push(1,&event);
+                stm_last_reply_ms=waited;
+                ++stm_window.replies;++stm_exam_replies;stm_window.reply_ms_sum+=waited;
+                if(waited>stm_window.reply_ms_max)stm_window.reply_ms_max=waited;
+                stm_window.polls+=polls;stm_window.rpd_hits+=rpd_hits;stm_streak=0;
+                DebugEvent event={0};event.code=DBG_STM_RX;event.a=waited;event.b=polls;event.c=rpd_hits;
+                event.d=(uint32_t)tx;event.e=retries;event.payload.radio=*reply;trace_push(1,&event);
                 return true;
             }
             ++mismatched;
         }
         vTaskDelay(1);
     }
-    radio_ce(0);trace_values(1,DBG_STM_ERROR,2,request->sequence,request->mode,mismatched,0,0);return false;
+    ++stm_window.timeouts;stm_window.polls+=polls;stm_window.rpd_hits+=rpd_hits;
+    if(++stm_streak>stm_streak_max)stm_streak_max=stm_streak;
+    DebugEvent event={0};event.code=DBG_STM_ERROR;event.a=2;event.b=request->sequence;event.c=request->mode;
+    event.d=mismatched;event.e=ticks_ms(xTaskGetTickCount()-start);event.f=rpd_hits;event.payload.pl.values[0]=polls;
+    event.payload.pl.values[1]=(uint32_t)tx;event.payload.pl.values[2]=retries;event.payload.pl.values[3]=1; /* 3: ACK fields present */
+    trace_push(1,&event);
+    if(stm_streak==1u || stm_streak%10u==0u) nrf_snapshot(request->sequence); /* still listening: CE high */
+    radio_ce(0);return false;
 }
 static uint32_t coil_mean_energy(const RadioPacket *r,bool *valid) {
     /* Radio protocol uses already centered signed ADC samples. Reject out-of-range input.
@@ -286,8 +343,11 @@ static void coil_task(void *unused) {
         xEventGroupWaitBits(events,RUNNING,pdFALSE,pdFALSE,portMAX_DELAY);
         ExamState s=state_get(); if (!s.running) continue;
         const TickType_t start=xTaskGetTickCount();
-        if (s.id!=active_id) {metal_count=coil_count=0;failed=0;}
-        if (s.id!=active_id || !ready) { ready=radio_init()!=0; active_id=s.id; }
+        if (s.id!=active_id) {
+            metal_count=coil_count=0;failed=0;
+            memset(&stm_window,0,sizeof stm_window);stm_streak=stm_streak_max=stm_exam_requests=stm_exam_replies=0;
+        }
+        if (s.id!=active_id || !ready) { ready=radio_init()!=0; active_id=s.id; nrf_snapshot(0); }
         if (!ready) {
             log_line("{\"kind\":\"debug\",\"message\":\"nRF init failed\"}");
             trace_values(1,DBG_STM_ERROR,4,0,0,0,0,0);
@@ -304,7 +364,7 @@ static void coil_task(void *unused) {
             trace_values(1,DBG_STM_TX,request.session,request.sequence,mode,metal_count,coil_count,failed);
             const bool got=measurement(&request,&response);
             bool valid=got && (response.flags&VALID),filter_valid=false;
-            if(got&&!valid)trace_values(1,DBG_STM_ERROR,3,request.sequence,mode,0,0,0);
+            if(got&&!valid){++stm_window.invalid;trace_values(1,DBG_STM_ERROR,3,request.sequence,mode,0,stm_last_reply_ms,0);}
             uint32_t energy=0;
             if (valid && mode==COIL) { energy=coil_mean_energy(&response,&filter_valid); valid=filter_valid; }
             failed=valid?0:mode;
@@ -316,6 +376,7 @@ static void coil_task(void *unused) {
                 log_line("{\"kind\":\"sensor\",\"exam_id\":%lu,\"elapsed_ms\":%lu,\"sensor\":\"%s\",\"valid\":%s,\"hit\":%s,\"energy\":%lu}",
                     (unsigned long)s.id,(unsigned long)ticks_ms(xTaskGetTickCount()-s.start),
                     mode==COIL?"coil":"metal",valid?"true":"false",hit?"true":"false",(unsigned long)energy);
+            stm_stats_flush();
         }
         /* Continuous ESP listening no longer implies mutual exclusion with nRF.
          * Measure RF coexistence; do not claim an rf_done response means radio silence. */
@@ -402,7 +463,12 @@ static void command(char c) {
     if (c=='S' && !exam.running && !exam.ending) {
         exam.running=true; ++exam.id; exam.start=xTaskGetTickCount(); started=true;
     } else if (c=='E' && exam.running) { exam.running=false; exam.ending=true; stopped=true; }
-    const uint32_t id=exam.id; xSemaphoreGive(state_lock);
+    const uint32_t id=exam.id; const bool was_running=exam.running,was_ending=exam.ending; xSemaphoreGive(state_lock);
+    const char *ignored=NULL;
+    if (c=='S' && !started) ignored=was_running?"exam already running; press E first":"previous exam summary still being sent; press S again after the summary";
+    else if (c=='E' && !stopped) ignored=was_ending?"exam already ending":"no exam running";
+    else if (c=='D' && was_running) ignored="summary is available after E";
+    if (ignored) log_line("{\"kind\":\"debug\",\"tag\":\"CMD\",\"command\":\"%c\",\"accepted\":false,\"exam_id\":%lu,\"message\":\"%s\"}",c,(unsigned long)id,ignored);
     if (started) { xEventGroupSetBits(events,RUNNING); log_line("{\"kind\":\"exam\",\"state\":\"running\",\"exam_id\":%lu}",(unsigned long)id); }
     if (stopped) {
         xEventGroupClearBits(events,RUNNING); xTaskNotifyGive(analysis_handle);

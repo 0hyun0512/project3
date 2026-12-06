@@ -7,3 +7,9 @@ vivado*.jou
 vivado*.log
 stm32-build/
 CODE/zybo/tests/.build/
+# Vivado/SDK 2017.4 local build output and serial logs
+CODE/zybo_2017_4/build-*/
+CODE/zybo_2017_4/sdk_ws*/
+CODE/zybo_2017_4/sdk_src/
+CODE/zybo_2017_4/logs/
+CODE/zybo_2017_4/*.log

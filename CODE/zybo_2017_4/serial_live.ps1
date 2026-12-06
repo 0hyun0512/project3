@@ -43,6 +43,14 @@ $wifiInvalid = 0
 $espErrors = @{}
 $reasonText = @{ 1 = '응답 없음'; 2 = 'JSON 오류'; 4 = 'UART 오류'; 8 = 'ESP 미준비(핫스팟 못 찾음)'; 16 = 'PS 큐 가득' }
 $stmText = @{ 1 = '송신 실패'; 2 = '응답 시간 초과'; 3 = '센서 결과 무효'; 4 = 'nRF 초기화 실패' }
+$modeText = @{ 1 = '금속'; 2 = '코일' }
+$cmdText = @{
+    'exam already running; press E first' = '이미 시험 중이에요. 새 시험은 E를 먼저 누르세요'
+    'previous exam summary still being sent; press S again after the summary' = "이전 시험 요약을 보내는 중이에요. '시험 요약' 줄이 뜬 뒤 S를 다시 누르세요"
+    'exam already ending' = '이미 종료 중이에요'
+    'no exam running' = '진행 중인 시험이 없어요'
+    'summary is available after E' = '요약은 E로 시험을 끝낸 뒤에 볼 수 있어요'
+}
 
 try {
     while ($true) {
@@ -92,11 +100,31 @@ try {
                         if ($showAll) { Show 'DarkYellow' "ESP 응답 오류: $reasons (grant $($o.grant), $($o.roundtrip_ms) ms)" }
                         else { if ($espErrors.ContainsKey($reasons)) { $espErrors[$reasons]++ } else { $espErrors[$reasons] = 1 } }
                     }
-                    'STM_ERROR' { Show 'DarkYellow' ("STM32/nRF 오류: {0} (seq {1}, mode {2})" -f $stmText[[int]$o.reason], $o.sequence, $o.mode) }
+                    'STM_ERROR' {
+                        $extra = ''
+                        if ($o.reason -eq 2 -and $null -ne $o.wait_ms) { $extra = ' | {0}ms 동안 {1}번 확인, 채널 신호 감지 {2}번, 엉뚱한 패킷 {3}개' -f $o.wait_ms, $o.polls, $o.rpd_hits, $o.mismatched_replies }
+                        if ($o.reason -eq 2 -and $null -ne $o.tx_ack) { $extra += $(if ($o.tx_ack) { ' | 요청은 STM32가 받음(ACK, 재전송 {0}번) → 응답이 안 옴' -f $o.tx_retries } elseif ($o.tx_result -eq 'ACK_TIMEOUT') { ' | 요청 ACK 확인 안 됨(ACK_TIMEOUT: nRF가 송신 완료/실패를 알려 주지 않음)' } else { ' | 요청 ACK 못 받음(재전송 {0}번 모두 실패) → STM32가 요청을 못 받음' -f $o.tx_retries }) } elseif ($o.reason -eq 3 -and $o.wait_ms) { $extra = ' | 응답은 {0}ms 만에 왔지만 STM32가 결과를 무효로 보냄' -f $o.wait_ms }
+                        Show 'DarkYellow' ("STM32/nRF 오류: {0} (seq {1}, {2}){3}" -f $stmText[[int]$o.reason], $o.sequence, $modeText[[int]$o.mode], $extra)
+                    }
+                    'NRF_DIAG' {
+                        $when = if ($o.sequence -eq 0) { '초기화 직후' } else { '시간 초과 {0}번 연속, seq {1}' -f $o.consecutive_timeouts, $o.sequence }
+                        $state = if ($o.config_ok) { '설정 정상' } else { '설정 이상(모듈이 설정을 잃었거나 ACK 설정이 다름)' }
+                        $addr = if ($o.address_ok) { 'EXAM3' } else { '틀림' }
+                        Show $(if ($o.config_ok) { 'DarkCyan' } else { 'Red' }) ("Zybo nRF [{0}]: {1} | 채널 {2}, CONFIG 0x{3:X2}, STATUS 0x{4:X2}, FIFO 0x{5:X2}, RF_SETUP 0x{6:X2}, 주소 {7}, ACK {8}, 재전송 설정 0x{9:X2}" -f $when, $state, $o.rf_ch, [int]$o.config, [int]$o.status, [int]$o.fifo_status, [int]$o.rf_setup, $addr, $(if ($o.en_aa -eq 1) { '켜짐' } else { '꺼짐' }), [int]$o.setup_retr)
+                    }
+                    'STM_STATS' {
+                        $rate = if ($o.requests) { [math]::Round(100 * $o.replies / $o.requests) } else { 0 }
+                        $col = if ($rate -ge 90) { 'Green' } elseif ($rate -ge 50) { 'Yellow' } else { 'Red' }
+                        Show $col ("STM32 통신 최근 {0}회: 응답 {1}({2}%), 시간 초과 {3}, 결과 무효 {4}, 요청 ACK 없음 {5}, 재전송 {13}번 | 응답 평균 {6}ms 최대 {7}ms | 채널 신호 {8}% | 연속 시간 초과 {9}(최장 {10}) | 이번 시험 {11}/{12}" -f $o.requests, $o.replies, $rate, $o.timeouts, $o.invalid, $o.tx_no_ack, $o.avg_reply_ms, $o.max_reply_ms, $o.rpd_percent, $o.consecutive_timeouts, $o.longest_timeout_streak, $o.exam_replies, $o.exam_requests, $o.tx_retries)
+                    }
+                    'CMD' {
+                        $msg = if ($cmdText.ContainsKey($o.message)) { $cmdText[$o.message] } else { $o.message }
+                        Show 'Magenta' ("명령 {0} 무시됨: {1}" -f $o.command, $msg)
+                    }
                     'ERROR'     { Show 'Red' "오류: $($o.message)" }
                     { $_ -in 'TASK', 'BOOT', 'INIT' } { Show 'Gray' "$($o.tag): $(if ($o.task) { $o.task + ' ' })$($o.message)" }
                     'PL_RESULT' { if ($showAll) { Show 'DarkGreen' ("PL 필터 평균 에너지 {0} (임계 {1})" -f $o.mean_energy, $o.threshold) } }
-                    'STM_RX'    { if ($showAll) { Show 'DarkGreen' ("STM32 응답 seq {0} mode {1} flags {2} samples [{3}]" -f $o.sequence, $o.mode, $o.flags, ($o.samples -join ',')) } }
+                    'STM_RX'    { if ($showAll) { Show 'DarkGreen' ("STM32 응답 seq {0} {1} flags {2}, {3}ms 만에 도착 ({4}번 확인, 요청 ACK {6}, 재전송 {7}번) samples [{5}]" -f $o.sequence, $modeText[[int]$o.mode], $o.flags, $o.reply_ms, $o.polls, ($o.samples -join ','), (YN $o.tx_ack), $o.tx_retries) } }
                     default     { if ($showAll -or -not $o.tag) { Show 'DarkGray' $line } }
                 }
             }
