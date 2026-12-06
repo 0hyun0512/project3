@@ -1,0 +1,41 @@
+# 수행한 검증 (2026-12-06)
+
+코드는 별도 폴더에 작성했고 보드에 업로드하거나 원격 GitHub에 쓰지 않았다.
+
+| 항목 | 결과 / 범위 |
+|---|---|
+| 첨부 filter.v 보존 | 원본과 바이트 단위 동일 |
+| Vivado 2026.1 블록 디자인 | 생성·validate_bd_design·HDL wrapper 생성 성공. FCLK0 50MHz 변경 후 재검증 성공 |
+| XSIM | 424개 부호 있는 입력, 경곗값, 상승 strobe, held strobe, clear의 정수 기준 모델 비교 통과 |
+| 필터 OOC 합성 | xc7z020clg400-1, 112 LUT / 81 FF / 4 DSP. 합성 오류 없음 |
+| 초기 100MHz 합성 타이밍 | setup WNS -4.940ns. 이 설정은 채택하지 않음 |
+| 채택한 50MHz 합성 타이밍 | setup WNS +5.060ns, hold +0.281ns, failing endpoints 0. 배치·배선 전 추정치 |
+| PS 호스트 단위 테스트 | MSVC /W4 /WX: 기존 rf_done, 새 AP/BA/air_us, 키 순서/공백, 잘못된 필드·ID·정수 범위·중복 키·JSON 절단, 기준값/연속 증가/주기/누락/분 인덱스 검증 통과 |
+| PS 전체 C 구문/API | Clang ARM Cortex-A9 타깃, 설치된 Xilinx/FreeRTOS 실제 헤더로 -Wall -Wextra -Werror 통과. xparameters/FreeRTOSConfig는 테스트용 설정이며 링크/실제 BSP 검증 아님 |
+| Vitis 실제 BSP 생성·앱 링크 | 미수행. 생성된 최종 XSA 및 보드용 BSP로 학교에서 수행 필요 |
+| 전체 설계 비트스트림/배치배선 타이밍 | 미수행. 별도 build_bitstream.tcl 제공 |
+| 실물 UART/nRF/코일/DDR 장시간 시험 | 미수행 |
+
+## 남아 있는 하드웨어 경고
+
+Digilent 보드 프리셋 적용 시 PS DDR의 DQS_TO_CLK_DELAY 값 -0.050/-0.044/-0.035/-0.100에 대해 Vivado가 PSU-1~4 Critical Warning을 출력했다. 프리셋 값을 임의로 0으로 덮어쓰지 않았다. 실제 보드 리비전/DDR 설정을 확인하고 DDR 메모리 시험이 필요하다.
+
+OOC 타이밍은 HD.CLK_SRC 미지정에 대한 일반 경고가 있다. 최종 배치배선 타이밍/DRC가 배포 기준이다. 테스트를 위해 프로젝트를 새 batch 세션에서 열 때 캐시 보드 경로가 없어 board part 속성이 해제되는 경고도 관측됐다. 전달 스크립트의 board.repoPaths 등록을 먼저 수행하거나 동일한 Board Store 저장소를 등록한 GUI에서 열어야 한다.
+
+## 검증 파일
+
+`validation/filter_timing_50mhz.rpt`, `validation/filter_utilization.rpt`에 실제 리포트를 포함했다.
+
+참조 GitHub blob:
+
+- ESP32: 283cbeaa9e95250397a10bd8f4fbd08a68a0fdef (AP별 JSON, BA, Duration 합계)
+- STM32: cec4c0a62b5c595f086027a6a4032afac973c924 (부호 ADC 및 pick_sensor 승인 규칙)
+- 기존 Zybo build.tcl: 25ce1a9a5abdf38aeb170375ccea8e1e891c5a87
+- common/protocol.h: a4a4d7062b505f6406de65c14fc4e5eaf47077fe
+
+## 재검증 예시
+
+- Windows Developer Command Prompt, tests 폴더: `cl /nologo /W4 /WX /std:c11 /I../software test_wifi_trend.c ../software/wifi_trend.c /Fe:test_wifi_trend.exe`, 이어서 실행.
+- `python test_filter.py tb_filter.v` → `xvlog ../hardware/filter.v tb_filter.v` → `xelab tb_filter -s filter_test` → `xsim filter_test -runall`.
+- `vivado -mode batch -source synth_filter.tcl` (tests 폴더 기준).
+- `python check_ps_syntax.py C:/Temp/examshield_syntax` (로컬 설치 경로 의존. 테스트 설정을 실제 BSP에 복사하지 말 것).
