@@ -33,12 +33,12 @@ UNO는 Arduino IDE 또는 arduino-cli upload -p <포트> --fqbn arduino:avr:uno 
 
 ESP-IDF 5.5.2의 C5 툴체인을 활성화한 뒤 CODE/esp32에서 실행합니다.
 
-    idf.py set-target esp32c5
+    idf.py set-target esp32c5    # 처음 한 번만. 다시 실행하면 sdkconfig가 초기화되어 SSID가 빈칸이 됩니다
     idf.py menuconfig
     idf.py build
     idf.py -p <포트> flash monitor
 
-**Project 3 RF monitor**에서 팀의 시험 AP BSSID와 2.4 GHz 채널을 설정합니다. 팀의 휴대폰과 시험 AP에서 테스트 파일을 전송해 데이터 프레임 수 변화를 확인합니다. 대시보드는 MAC 주소를 부팅마다 바뀌는 별칭으로 표시합니다. 패킷 본문은 저장하지 않습니다.
+**Project 3 RF monitor**에서 팀 시험 핫스팟 이름(SSID 1, 선택으로 SSID 2)을 입력합니다. ESP32는 그 이름의 비콘에서 BSSID를 스스로 알아내므로, 폰 핫스팟을 다시 켜서 BSSID가 바뀌어도 설정을 고칠 필요가 없습니다. 부팅할 때 한 번 스캔해 핫스팟 1의 2.4 GHz 채널로 맞추며(Auto channel), 두 핫스팟은 같은 채널이어야 합니다. 감시는 항상 켜져 있고(Always listen), Zybo가 요청하면 최근 300 ms 통계를 바로 보냅니다. 통신량 지표는 핫스팟별 프레임 수 `count`와 Block Ack 수 `ba`입니다. ESP32-C5는 안테나가 하나라 고속 데이터 프레임은 거의 해독하지 못하므로 `data`는 판정에 쓰지 않는 것을 권장합니다. 팀 핫스팟 외의 Wi-Fi는 버리고, MAC 주소는 부팅마다 바뀌는 별칭으로만 내보내며, 패킷 본문은 저장하지 않습니다. UART 형식과 필드 설명은 [CODE/esp32/README.md](CODE/esp32/README.md)에 있습니다.
 
 ### Zybo Z7
 
@@ -51,7 +51,7 @@ ESP-IDF 5.5.2의 C5 툴체인을 활성화한 뒤 CODE/esp32에서 실행합니�
 
 ## 토큰 및 데이터 연결
 
-Zybo는 ESP32의 300 ms 감시 구간과 nRF 송수신 구간을 분리합니다. ESP32는 W와 1바이트 번호를 받고, 감시를 끈 뒤 같은 번호의 rf_done을 보냅니다. 종료 응답이 누락되면 Zybo는 nRF를 쉬게 하고 감시 토큰을 다시 요청합니다. STM32는 금속 구동이 끝난 뒤에 코일 ADC를 엽니다. Zybo는 nRF 프레임의 검사·요청 번호가 일치하는 응답만 받습니다. Zybo PL은 8 kHz 샘플의 FIR 대역 통과 및 제곱 에너지를 계산합니다.
+Zybo는 ESP32의 Wi-Fi 차례와 nRF 송수신 구간을 분리합니다. ESP32는 W와 1바이트 번호를 받으면 기다리지 않고 최근 300 ms 결과(packet 최대 8줄, 핫스팟별 ap 줄, 같은 번호의 rf_done)를 바로 보냅니다. 종료 응답이 누락되면 Zybo는 nRF를 쉬게 하고 감시 토큰을 다시 요청합니다. STM32는 금속 구동이 끝난 뒤에 코일 ADC를 엽니다. Zybo는 nRF 프레임의 검사·요청 번호가 일치하는 응답만 받습니다. Zybo PL은 8 kHz 샘플의 FIR 대역 통과 및 제곱 에너지를 계산합니다.
 
 측정 진행률은 유효 결과 수 ÷ 목표 6회입니다. 진행률이 부족한 자원에는 토큰을 다시 배정하고, 검사 제한 시간 20초를 넘기면 측정 부족으로 종료합니다. FreeRTOS 우선순위, 큐, SPI 뮤텍스, 카운팅 세마포어, 이벤트 그룹, STM32 ADC DMA 알림, 소프트웨어 타이머를 사용합니다.
 
@@ -59,4 +59,4 @@ PC UART는 한 줄에 JSON 객체 하나를 전송합니다. scan, token, sensor
 
     {"kind":"sensor","sensor":"coil","valid":true,"hit":true,"n":2,"energy":88490}
 
-센서와 코일 및 Wi-Fi 감지 임계값은 실측으로 보정합니다. 핫스팟에서 받은 관리·제어·데이터 프레임 중 감지에 쓰는 데이터 프레임 수에는 재전송이 포함될 수 있습니다.
+센서와 코일 및 Wi-Fi 감지 임계값은 실측으로 보정합니다. ESP32 단독 실측에서는 데이터 프레임 수가 통신 중에도 거의 0이었고, 팀 핫스팟 관련 전체 프레임 수(`count`)와 Block Ack 수(`ba`)로 통신 여부가 갈렸습니다. 실측값은 [CODE/esp32/README.md](CODE/esp32/README.md)에 있습니다.
