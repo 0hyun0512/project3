@@ -9,4 +9,7 @@ config PROJECT3_TEST_BSSID
 config PROJECT3_TEST_SSID
     string "Test hotspot SSID (used to learn the BSSID when the BSSID above is empty)"
     default ""
+config PROJECT3_ALWAYS_LISTEN
+    bool "Always listen (reply to 'W' at once with the last 300 ms)"
+    default y
 endmenu
