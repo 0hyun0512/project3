@@ -39,6 +39,7 @@ Write-Host "Zybo 실시간 보기 - $port 115200" -ForegroundColor Green
 Help
 
 $showAll = $false
+$coilThr = 15000  # updated from PL_RESULT.threshold
 $wifiInvalid = 0
 $espErrors = @{}
 $reasonText = @{ 1 = '응답 없음'; 2 = 'JSON 오류'; 4 = 'UART 오류'; 8 = 'ESP 미준비(핫스팟 못 찾음)'; 16 = 'PS 큐 가득' }
@@ -76,7 +77,7 @@ try {
                 $name = if ($o.sensor -eq 'coil') { '코일' } else { '금속' }
                 $color = if ($o.hit) { 'Red' } elseif (-not $o.valid) { 'DarkGray' } else { 'White' }
                 $text = "센서 {0}  유효 {1}  감지 {2}" -f $name, (YN $o.valid), (YN $o.hit)
-                if ($o.sensor -eq 'coil') { $text += "  에너지 $($o.energy) (임계 57600)" }
+                if ($o.sensor -eq 'coil') { $text += "  에너지 $($o.energy) (임계 $coilThr)" }
                 Show $color $text
             }
             'wifi_trend' {
@@ -123,7 +124,7 @@ try {
                     }
                     'ERROR'     { Show 'Red' "오류: $($o.message)" }
                     { $_ -in 'TASK', 'BOOT', 'INIT' } { Show 'Gray' "$($o.tag): $(if ($o.task) { $o.task + ' ' })$($o.message)" }
-                    'PL_RESULT' { if ($showAll) { Show 'DarkGreen' ("PL 필터 평균 에너지 {0} (임계 {1})" -f $o.mean_energy, $o.threshold) } }
+                    'PL_RESULT' { if ($o.threshold) { $coilThr = $o.threshold }; if ($showAll) { Show 'DarkGreen' ("PL 필터 평균 에너지 {0} (임계 {1})" -f $o.mean_energy, $o.threshold) } }
                     'STM_RX'    { if ($showAll) { Show 'DarkGreen' ("STM32 응답 seq {0} {1} flags {2}, {3}ms 만에 도착 ({4}번 확인, 요청 ACK {6}, 재전송 {7}번) samples [{5}]" -f $o.sequence, $modeText[[int]$o.mode], $o.flags, $o.reply_ms, $o.polls, ($o.samples -join ','), (YN $o.tx_ack), $o.tx_retries) } }
                     default     { if ($showAll -or -not $o.tag) { Show 'DarkGray' $line } }
                 }

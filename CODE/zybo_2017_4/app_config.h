@@ -18,7 +18,7 @@
 #define ALERT_SIGMA 3.0
 #define ALERT_CONSECUTIVE 3u
 #define COIL_PERIOD_MS 1000u
-#define COIL_ENERGY_THRESHOLD 57600u /* provisional; recalibrate for the supplied gated filter */
+#define COIL_ENERGY_THRESHOLD 15000u /* 12/9: lowered from 57600; idle (no coil) reached 51142 by single-sample spikes, >=15000 in 5 of 743 idle runs */
 #define DEBUG_DEFAULT_LEVEL 1u /* Q=0 off, V=1 flow/values, R=2 raw ESP/PL details */
 #define DEBUG_QUEUE_LENGTH 48u
 #define DEBUG_BYTES_PER_SECOND 4096u /* debug only; functional result JSON has priority */

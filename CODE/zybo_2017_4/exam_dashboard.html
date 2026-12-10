@@ -207,7 +207,7 @@ const $ = id => document.getElementById(id);
 const EXAM_MS = 120 * 60 * 1000;
 const ESP_REASON = {1: "응답 없음", 2: "JSON 오류", 4: "UART 오류", 8: "ESP 미준비(핫스팟 못 찾음)", 16: "PS 큐 가득"};
 const STM_REASON = {1: "송신 실패", 2: "응답 시간 초과", 3: "센서 결과 무효", 4: "nRF 초기화 실패"};
-let port, reader, writer, dirty = true, thr = 57600;
+let port, reader, writer, dirty = true, thr = 15000;
 const raw = [];
 const st = {exam: "대기", id: null, el: null, h: null};
 let sen, wifi, err, marks;

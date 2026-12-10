@@ -297,8 +297,11 @@ static void coil_task(void *unused) {
             uint32_t energy=0;
             if (valid && mode==COIL) { energy=coil_mean_energy(&response,&filter_valid); valid=filter_valid; }
             failed=valid?0:mode;
-            if (valid && mode==METAL) ++metal_count;
-            if (valid && mode==COIL) ++coil_count;
+            /* Count requests, not successes: a sensor that keeps failing still finishes its 6 turns,
+             * so the other sensor is not starved (metal and coil keep alternating every second).
+             * The STM32 recomputes pick_sensor() from these counts, so it stays in step. */
+            if (mode==METAL) ++metal_count;
+            if (mode==COIL) ++coil_count;
             const bool hit=valid && (mode==COIL ? energy>=COIL_ENERGY_THRESHOLD : (response.flags&HIT)!=0);
             ExamState current=state_get();
             if (current.running && current.id==s.id)
