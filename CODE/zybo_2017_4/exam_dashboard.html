@@ -39,21 +39,21 @@ select{border:1.5px solid var(--ink-soft);border-radius:6px;padding:6px 8px;back
 #conn.on{color:var(--ok)}
 #conn.on::before{background:var(--ok);border-color:var(--ok)}
 
-main{max-width:1500px;margin:0 auto;padding:20px 24px 28px;display:grid;gap:16px;grid-template-columns:repeat(12,1fr)}
-.sheet{background:var(--paper);border:1.5px solid var(--ink);border-radius:4px;overflow:hidden}
+main{max-width:1500px;margin:0 auto;padding:20px 24px 28px;display:grid;gap:16px;grid-template-columns:repeat(12,minmax(0,1fr))}
+.sheet{min-width:0;background:var(--paper);border:1.5px solid var(--ink);border-radius:4px;overflow:hidden}
 .sheet>h2{margin:0;padding:7px 14px;font-size:14px;font-weight:600;color:var(--ink);background:var(--ink-wash);border-bottom:1.5px solid var(--ink)}
 .sheet>h2 small{font-weight:400;color:var(--mut);margin-left:6px}
 .body{padding:14px}
 
 /* Exam clock + one timing mark per minute */
-#exam{grid-column:1/-1}
-.clock{display:grid;grid-template-columns:auto 1fr auto;align-items:end;gap:8px 32px;padding:18px 22px 10px}
-.state{font-size:18px;font-weight:600}
+#exam{grid-column:span 8}
+.clock{display:grid;grid-template-columns:1fr auto auto;align-items:center;gap:12px 24px;padding:20px 22px 14px}
+.state{font-size:16px;font-weight:600}
 .state small{display:block;font-size:14px;font-weight:400;color:var(--mut)}
-#rm{font-size:clamp(56px,8vw,104px);font-weight:600;line-height:1;letter-spacing:-.02em;text-align:center}
+#rm{font-size:clamp(30px,3.2vw,44px);font-weight:600;line-height:1;letter-spacing:-.02em;text-align:center}
 #rm.idle{color:var(--ink-soft)}
 .side{text-align:right;color:var(--mut);font-size:14px}
-.side b{display:block;font-size:24px;font-weight:600;color:var(--pen)}
+.side b{display:block;font-size:20px;font-weight:600;color:var(--pen)}
 .marks{padding:6px 22px 16px}
 #tm{display:grid;grid-template-columns:repeat(120,1fr);gap:2px;height:30px;align-items:end}
 #tm i{height:14px;border:1.5px solid var(--ink-soft);border-radius:1px}
@@ -92,7 +92,7 @@ main{max-width:1500px;margin:0 auto;padding:20px 24px 28px;display:grid;gap:16px
 
 /* Wi-Fi: three rows of small multiples */
 #wifi{grid-column:span 6;grid-row:span 2;display:flex;flex-direction:column}
-.ap{flex:1;display:grid;grid-template-columns:92px 1fr;grid-template-rows:auto 1fr;gap:4px 14px;padding:12px 14px;border-bottom:1px solid var(--ink-soft)}
+.ap{flex:1;display:grid;grid-template-columns:92px minmax(0,1fr);grid-template-rows:auto 1fr;gap:4px 14px;padding:12px 14px;border-bottom:1px solid var(--ink-soft)}
 .ap:last-child{border-bottom:0}
 .ap h3{margin:0;font-size:15px;font-weight:600;color:var(--ink);grid-row:span 2}
 .ap h3 small{display:block;font-size:12px;font-weight:400;color:var(--mut)}
@@ -126,17 +126,33 @@ canvas{position:absolute;inset:0;width:100%;height:100%;display:block}
 }
 @media (prefers-reduced-motion:reduce){*{transition:none!important}}
 
-/* Compact, local-only fusion indicator; no additional serial traffic. */
-body{padding-bottom:150px}
-#fusion{position:fixed;right:18px;bottom:18px;z-index:10;width:245px;max-width:calc(100vw - 24px);padding:12px 14px;background:var(--paper);border:1.5px solid var(--ink-soft);border-radius:8px;box-shadow:0 4px 18px #1a1d2414}
-#fusion summary{cursor:pointer;display:flex;justify-content:space-between;align-items:center;gap:12px;font-size:13px;font-weight:600;color:var(--ink);list-style:none}
+/* Primary decision indicator shares the top row with a secondary exam clock.
+   Keep both in normal flow so the score never covers a graph or event record. */
+#fusion{grid-column:span 4;padding:18px 22px;min-height:210px}
+#fusion summary{cursor:pointer;display:flex;flex-direction:column;align-items:flex-start;gap:10px;color:var(--ink);font-size:18px;font-weight:600;list-style:none}
 #fusion summary::-webkit-details-marker{display:none}
-#fusion_value{font-size:28px;line-height:1.2;white-space:nowrap}
-#fusion_status{display:block;font-size:12px;color:var(--mut);margin-top:5px}
-#fusion small{display:block;font-size:11px;color:var(--mut);margin-top:3px}
-#fusion .explanation{font-size:12px;border-top:1px solid var(--ink-soft);margin-top:10px;padding-top:8px}
-#fusion_parts{margin:6px 0 0;padding-left:17px}
-@media (max-width:640px){#fusion{right:12px;bottom:12px;width:230px}}
+#fusion_value{font-size:clamp(64px,6.2vw,88px);font-weight:700;line-height:1;letter-spacing:-.04em;white-space:nowrap}
+#fusion_status{display:block;font-size:14px;color:var(--mut);margin-top:12px}
+#fusion small{display:block;font-size:12px;color:var(--mut);margin-top:5px}
+#fusion .explanation{font-size:13px;border-top:1px solid var(--ink-soft);margin-top:14px;padding-top:12px}
+#fusion_parts{margin:8px 0 0;padding-left:18px}
+@media (max-width:1100px){
+  .clock{grid-template-columns:1fr auto;gap:12px}.side{grid-column:1/-1;text-align:left}.side b{display:inline;margin-left:8px;font-size:16px}
+}
+@media (max-width:760px){
+  #fusion,#exam{grid-column:1/-1}
+  #fusion{min-height:0;padding:18px 20px}
+  #fusion summary{flex-direction:row;align-items:center;justify-content:space-between;gap:16px}
+  #fusion_value{font-size:64px}
+}
+@media (max-width:640px){
+  .clock{grid-template-columns:1fr auto;align-items:center;padding:16px;gap:12px}
+  #rm{text-align:right;font-size:30px}.state small{font-size:12px}
+  header{padding:12px}.tools{min-width:0;flex-basis:100%;gap:8px}.sep{display:none}
+  .marks{padding:6px 16px 14px;overflow-x:auto}#tm,.scale{min-width:480px}
+  .ap .v{overflow-wrap:anywhere}
+  #fusion summary{font-size:16px}#fusion_value{font-size:60px}
+}
 </style>
 </head>
 <body>
@@ -158,6 +174,20 @@ body{padding-bottom:150px}
 </header>
 
 <main>
+<aside class="sheet" id="fusion" aria-label="세 센서 통합 의심 점수">
+  <details>
+  <summary title="클릭하면 산정 기준을 볼 수 있습니다"><span>통합 의심 점수 ⓘ</span><strong id="fusion_value" class="mut">—</strong></summary>
+  <div class="explanation">
+    최근 30초 이내, 센서별 최신 6개 유효 판정의 감지 비율을 합산합니다.
+    금속 20점 + 코일 40점 + Wi-Fi 이상 활동 40점.
+    세 센서 모두 최소 3개가 필요하며, 최신 보고가 10초 넘게 없거나 무효이면 판단을 보류합니다.
+    <ul id="fusion_parts"></ul>
+    <small>가중치는 시연용 초기값이며 실험 데이터로 보정해야 합니다. 여러 센서의 반응이 같은 기기에서 발생했음을 증명하지는 않습니다.</small>
+  </div>
+  </details>
+  <span id="fusion_status" role="status">측정 대기</span>
+  <small>규칙 기반 점수 · 부정행위 확률 아님</small>
+</aside>
   <section class="sheet" id="exam">
     <h2>시험 시간 <small>120분 기준</small></h2>
     <div class="clock">
@@ -214,20 +244,7 @@ body{padding-bottom:150px}
   </section>
 </main>
 
-<aside id="fusion" aria-label="세 센서 통합 의심 점수">
-  <details>
-  <summary title="클릭하면 산정 기준을 볼 수 있습니다"><span>통합 의심 점수 ⓘ</span><strong id="fusion_value" class="mut">—</strong></summary>
-  <div class="explanation">
-    최근 30초 이내, 센서별 최신 6개 유효 판정의 감지 비율을 합산합니다.
-    금속 20점 + 코일 40점 + Wi-Fi 이상 활동 40점.
-    세 센서 모두 최소 3개가 필요하며, 최신 보고가 10초 넘게 없거나 무효이면 판단을 보류합니다.
-    <ul id="fusion_parts"></ul>
-    <small>가중치는 시연용 초기값이며 실험 데이터로 보정해야 합니다. 여러 센서의 반응이 같은 기기에서 발생했음을 증명하지는 않습니다.</small>
-  </div>
-  </details>
-  <span id="fusion_status" role="status">측정 대기</span>
-  <small>규칙 기반 점수 · 부정행위 확률 아님</small>
-</aside>
+
 
 <script>
 const $ = id => document.getElementById(id);
