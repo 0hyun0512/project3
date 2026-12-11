@@ -183,7 +183,7 @@ canvas{position:absolute;inset:0;width:100%;height:100%;display:block}
   <div class="fscore"><strong id="fusion_value" class="mut">0</strong><span class="of">/ 100점</span></div>
   <span id="fusion_status" role="status">감지 없음 · 센서 대기 중</span>
   <ul id="fusion_parts" class="chips"></ul>
-  <small>한 번이라도 감지되면 그 센서는 고정 · 금속 20 + 코일 40 + Wi-Fi 40 · 규칙 기반 점수, 확률 아님</small>
+  <small>감지되면 고정 · 금속 20(2회면 만점) + 코일 40(4초 안 2회 확인, 세기 반영) + Wi-Fi 40(3회면 만점) + 금속·코일 동시 +10 · 규칙 기반 점수, 확률 아님</small>
 </aside>
   <section class="sheet" id="exam">
     <h2>시험 시간 <small>120분 기준</small></h2>
@@ -254,37 +254,97 @@ const st = {exam: "대기", id: null, el: null, h: null};
 let sen, wifi, err, marks;
 const N = n => Number(n).toLocaleString("ko-KR");
 
-// LATCH_MODEL: a single valid detection latches that sensor (and its points)
-// until the "다른 냥이 잡기" button or a new exam start clears it.
+// LATCH_MODEL v2 (deterministic rule score, not a probability):
+//  metal: 1st hit latches at half points, any later hit = full points.
+//  coil : latches only after 2 hits within COIL_CONFIRM_MS (single PL spikes are ignored);
+//         points scale with peak energy/threshold (1x = half, 2x+ = full).
+//  wifi : 1st unusual poll (any row) latches at half, 2 polls = 3/4, 3+ polls = full.
+//  bonus: metal hit and coil hit within PAIR_MS of each other (+10, coil must be confirmed).
+// Everything stays until "다른 냥이 잡기" or a new exam start.
 const WEIGHTS = Object.freeze({metal: 20, coil: 40, wifi: 40});
+const COIL_CONFIRM_MS = 4000, PAIR_MS = 5000, PAIR_BONUS = 10;
 const fusionNames = {metal: "금속", coil: "코일", wifi: "Wi-Fi"};
-let latch;
-function clearLatch() { latch = {metal: null, coil: null, wifi: null}; dirty = true; }
+let latch, ev;
+function clearLatch() {
+  latch = {metal: null, coil: null, wifi: null, pair: null};
+  ev = {metalHits: [], coilHits: [], coilPeak: 0, wifiPolls: [], baMax: 0};
+  dirty = true;
+}
 clearLatch();
 const hms = () => { const n = new Date(); return [n.getHours(), n.getMinutes(), n.getSeconds()].map(v => String(v).padStart(2, "0")).join(":"); };
-function latchHit(key) {
-  if (!(key in latch) || latch[key]) return;
-  latch[key] = {time: hms()};
-  log(fusionNames[key] + " 감지 고정 (+" + WEIGHTS[key] + "점, 통합 " + fusionScore() + "점)", "bad");
+function evidence() {
+  const em = ev.metalHits.length >= 2 ? 1 : ev.metalHits.length ? 0.5 : 0;
+  const r = thr > 0 ? ev.coilPeak / thr : 0;
+  const ec = latch.coil ? Math.min(1, Math.max(0.5, 0.5 + 0.5 * (r - 1))) : 0;
+  const n = ev.wifiPolls.length, ew = n >= 3 ? 1 : n === 2 ? 0.75 : n ? 0.5 : 0;
+  return {metal: em, coil: ec, wifi: ew};
 }
-const fusionScore = () => Object.keys(WEIGHTS).reduce((sum, k) => sum + (latch[k] ? WEIGHTS[k] : 0), 0);
+function fusionPoints() {
+  const e = evidence(), pts = {};
+  for (const k of Object.keys(WEIGHTS)) pts[k] = Math.round(WEIGHTS[k] * e[k]);
+  pts.pair = latch.pair ? PAIR_BONUS : 0;
+  return pts;
+}
+const fusionScore = () => { const p = fusionPoints(); return Math.min(100, p.metal + p.coil + p.wifi + p.pair); };
+function latchHit(key) {
+  if (latch[key]) return;
+  latch[key] = {time: hms()};
+  log(fusionNames[key] + " 감지 고정 (통합 " + fusionScore() + "점)", "bad");
+}
+function checkPair() {
+  if (latch.pair || !latch.coil || !ev.metalHits.length) return;
+  const near = ev.metalHits.some(m => ev.coilHits.some(c => Math.abs(m - c) <= PAIR_MS));
+  if (near) { latch.pair = {time: hms()}; log("금속·코일 " + PAIR_MS / 1000 + "초 안 동시 감지 (+" + PAIR_BONUS + "점, 통합 " + fusionScore() + "점)", "bad"); }
+}
+function onSensorHit(o, at) {
+  if (o.sensor === "metal") { ev.metalHits.push(at); latchHit("metal"); }
+  else if (o.sensor === "coil") {
+    ev.coilHits = ev.coilHits.filter(t => latch.coil || at - t <= COIL_CONFIRM_MS).concat(at);
+    if (latch.coil || ev.coilHits.length >= 2) ev.coilPeak = Math.max(ev.coilPeak, Number(o.energy) || 0);
+    if (!latch.coil && ev.coilHits.length >= 2) {
+      // Include the first (confirming) hit's energy too.
+      ev.coilPeak = Math.max(ev.coilPeak, ev.coilFirstEnergy || 0);
+      latchHit("coil");
+    } else if (!latch.coil) ev.coilFirstEnergy = Number(o.energy) || 0;
+  }
+  checkPair();
+  dirty = true;
+}
+function onWifiUnusual(o, at) {
+  ev.baMax = Math.max(ev.baMax, Number(o.ba) || 0);
+  // Sum row and hotspot rows of one poll arrive together: count each poll once.
+  const last = ev.wifiPolls[ev.wifiPolls.length - 1];
+  if (last === undefined || at - last > 400) ev.wifiPolls.push(at);
+  latchHit("wifi");
+}
+const coilPending = () => !latch.coil && ev.coilHits.length > 0 && performance.now() - ev.coilHits[ev.coilHits.length - 1] <= COIL_CONFIRM_MS;
 
 function renderFusion() {
-  const v = fusionScore(), hits = Object.keys(WEIGHTS).filter(k => latch[k]);
+  const v = fusionScore(), pts = fusionPoints(), hits = Object.keys(WEIGHTS).filter(k => latch[k]);
   $("fusion_value").textContent = v;
   $("fusion_value").className = v === 0 ? "mut" : v >= 70 ? "bad" : "warn";
-  $("fusion_status").textContent = hits.length === 0 ? "감지 없음 · 센서 대기 중"
+  $("fusion_status").textContent = hits.length === 0 ? (coilPending() ? "코일 반응 1회 · 확인 중" : "감지 없음 · 센서 대기 중")
     : hits.length === 3 ? "센서 3종 모두 감지 · 강한 의심"
     : hits.map(k => fusionNames[k]).join("·") + " 감지됨";
   $("fusion_status").className = hits.length === 0 ? "" : v >= 70 ? "bad" : "warn";
-  $("fusion_parts").replaceChildren(...Object.keys(WEIGHTS).map(k => {
+  const detail = {
+    metal: () => ev.metalHits.length + "회",
+    coil: () => "×" + (thr > 0 ? (ev.coilPeak / thr).toFixed(1) : "-"),
+    wifi: () => ev.wifiPolls.length + "회" + (ev.baMax ? " · BA " + ev.baMax : "")
+  };
+  const chips = Object.keys(WEIGHTS).map(k => {
     const li = document.createElement("li");
     li.className = latch[k] ? "on" : "";
-    li.textContent = fusionNames[k] + " " + (latch[k] ? "+" + WEIGHTS[k] + " · " + latch[k].time : "0/" + WEIGHTS[k]);
+    li.textContent = fusionNames[k] + " " + pts[k] + "/" + WEIGHTS[k] + (latch[k] ? " · " + detail[k]() + " · " + latch[k].time : "");
+    li.title = latch[k] ? "처음 고정된 시각 " + latch[k].time : "아직 감지 없음";
     return li;
-  }));
+  });
+  const pair = document.createElement("li");
+  pair.className = latch.pair ? "on" : "";
+  pair.textContent = "동시 감지 " + (latch.pair ? "+" + PAIR_BONUS + " · " + latch.pair.time : "0/" + PAIR_BONUS);
+  $("fusion_parts").replaceChildren(...chips, pair);
   for (const [p, k] of [["m", "metal"], ["c", "coil"], ["w", "wifi"]])
-    $(p + "_latch").textContent = latch[k] ? "● 감지됨 (고정)" : "";
+    $(p + "_latch").textContent = latch[k] ? "● 감지됨 (고정)" : (k === "coil" && coilPending() ? "확인 중 (1회)" : "");
 }
 
 for (let i = 0; i < 120; i++) $("tm").appendChild(document.createElement("i"));
@@ -318,9 +378,10 @@ const summary = o => Object.entries(o).map(([k, v]) => k + " " + v + "회").join
 
 function handle(o) {
   if (o.kind === "exam" && o.state === "running") clearLatch();
-  if (o.kind === "sensor" && o.valid === true && o.hit === true) latchHit(o.sensor);
-  // Any Wi-Fi row (sum or either hotspot) showing unusual activity latches Wi-Fi.
-  if (o.kind === "wifi_trend" && o.valid === true && o.unusual_activity === true) latchHit("wifi");
+  const at = performance.now();
+  if (o.kind === "sensor" && o.valid === true && o.hit === true) onSensorHit(o, at);
+  // Any Wi-Fi row (sum or either hotspot) showing unusual activity counts.
+  if (o.kind === "wifi_trend" && o.valid === true && o.unusual_activity === true) onWifiUnusual(o, at);
   if (o.exam_id != null && o.kind !== "exam" && st.exam !== "진행 중") { st.exam = "진행 중"; st.id = o.exam_id; }
   if (o.elapsed_ms != null) st.el = o.elapsed_ms;
   switch (o.kind) {
@@ -395,7 +456,8 @@ function render() {
   const m = sen.metal, c = sen.coil;
   const state = s => !s.last ? ["대기", "mut", ""] : s.last.hit ? ["감지", "bad", "bad"] : s.last.valid ? ["정상", "ok", "ok"] : ["측정 실패", "warn", "warn"];
   for (const [p, s, key] of [["m", m, "metal"], ["c", c, "coil"]]) {
-    const [t, k, b] = latch[key] ? ["감지됨", "bad", "bad"] : state(s);
+    const [t, k, b] = latch[key] ? ["감지됨", "bad", "bad"]
+      : key === "coil" && s.last && s.last.hit ? (coilPending() ? ["확인 중", "warn", "warn"] : ["정상", "ok", "ok"]) : state(s);
     $(p + "_s").textContent = t; $(p + "_s").className = k; $(p + "_bub").className = "bubble " + b;
     $(p + "_n0").textContent = N(s.n); $(p + "_n1").textContent = N(s.v); $(p + "_n2").textContent = N(s.h);
     $(p + "_n2").className = s.h ? "bad" : "";
