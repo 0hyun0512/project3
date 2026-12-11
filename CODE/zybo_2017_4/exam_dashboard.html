@@ -183,7 +183,7 @@ canvas{position:absolute;inset:0;width:100%;height:100%;display:block}
   <div class="fscore"><strong id="fusion_value" class="mut">0</strong><span class="of">/ 100점</span></div>
   <span id="fusion_status" role="status">감지 없음 · 센서 대기 중</span>
   <ul id="fusion_parts" class="chips"></ul>
-  <small>감지되면 고정 · 금속 20(2회면 만점) + 코일 40(4초 안 2회 확인, 세기 반영) + Wi-Fi 40(3회면 만점) + 금속·코일 동시 +10 · 규칙 기반 점수, 확률 아님</small>
+  <small>감지되면 고정 · 금속 20(2회면 만점) + 코일 40(4초 안 2회 확인, 세기 반영) + Wi-Fi 40(기준 대비 2배 이상이 1.5초 유지되면 1회, 3회면 만점) + 금속·코일 동시 +10 · 규칙 기반 점수, 확률 아님</small>
 </aside>
   <section class="sheet" id="exam">
     <h2>시험 시간 <small>120분 기준</small></h2>
@@ -218,7 +218,7 @@ canvas{position:absolute;inset:0;width:100%;height:100%;display:block}
   </section>
 
   <section class="sheet" id="wifi">
-    <h2>Wi-Fi 활동 <small>파선은 기준값, 주황 점은 이상 활동</small><span id="w_latch" class="latch"></span></h2>
+    <h2>Wi-Fi 활동 <small>파선은 감지선, 주황 점은 기준보다 높은 구간</small><span id="w_latch" class="latch"></span></h2>
     <div class="ap"><h3>합계<small>두 핫스팟</small></h3><div class="v" id="w0">-</div><div class="plot"><canvas id="g0"></canvas></div></div>
     <div class="ap"><h3>핫스팟 1</h3><div class="v" id="w1">-</div><div class="plot"><canvas id="g1"></canvas></div></div>
     <div class="ap"><h3>핫스팟 2</h3><div class="v" id="w2">-</div><div class="plot"><canvas id="g2"></canvas></div></div>
@@ -264,8 +264,41 @@ const N = n => Number(n).toLocaleString("ko-KR");
 const WEIGHTS = Object.freeze({metal: 20, coil: 40, wifi: 40});
 const COIL_CONFIRM_MS = 4000, PAIR_MS = 5000, PAIR_BONUS = 10;
 const fusionNames = {metal: "금속", coil: "코일", wifi: "Wi-Fi"};
-let latch, ev;
+let latch, ev, wm, seenAp = false;
+// WIFI_RULE: dashboard-side change detection per hotspot, replacing the board's
+// unusual_activity flag (too sensitive to single bursts).
+//  baseline = median of the first `learn` reports after reset/exam start, then of recent quiet reports
+//  level    = median of the last `win` reports (~3 s), so one burst cannot move it
+//  high     = level >= max(baseline x ratio, baseline + minRise)
+//  event    = high for `hold` reports in a row; counts once until the level drops again
+const WIFI_RULE = Object.freeze({learn: 30, win: 10, ratio: 2, minRise: 15, hold: 5, quiet: 60});
+const med = a => { const v = [...a].sort((x, y) => x - y), n = v.length; return !n ? 0 : n % 2 ? v[(n - 1) / 2] : (v[n / 2 - 1] + v[n / 2]) / 2; };
+function clearWifiModel() {
+  wm = [0, 1, 2].map(() => ({learn: [], quiet: [], recent: [], base: null, limit: null, level: 0, run: 0, armed: true, high: false}));
+}
+function wifiStep(o) {
+  const m = wm[o.slot]; if (!m) return false;
+  const c = Number(o.count) || 0;
+  m.recent.push(c); if (m.recent.length > WIFI_RULE.win) m.recent.shift();
+  m.level = med(m.recent);
+  if (m.base === null) {
+    m.learn.push(c);
+    if (m.learn.length >= WIFI_RULE.learn) { m.quiet = m.learn.slice(-WIFI_RULE.quiet); m.base = med(m.quiet); }
+    m.high = false; return false;
+  }
+  m.limit = Math.max(m.base * WIFI_RULE.ratio, m.base + WIFI_RULE.minRise);
+  m.high = m.level >= m.limit;
+  if (m.high) m.run++;
+  else {
+    m.run = 0; m.armed = true;
+    m.quiet.push(c); if (m.quiet.length > WIFI_RULE.quiet) m.quiet.shift();
+    m.base = med(m.quiet);
+  }
+  if (m.high && m.armed && m.run >= WIFI_RULE.hold) { m.armed = false; return true; }
+  return false;
+}
 function clearLatch() {
+  clearWifiModel();
   latch = {metal: null, coil: null, wifi: null, pair: null};
   ev = {metalHits: [], coilHits: [], coilPeak: 0, wifiPolls: [], baMax: 0};
   dirty = true;
@@ -381,7 +414,13 @@ function handle(o) {
   const at = performance.now();
   if (o.kind === "sensor" && o.valid === true && o.hit === true) onSensorHit(o, at);
   // Any Wi-Fi row (sum or either hotspot) showing unusual activity counts.
-  if (o.kind === "wifi_trend" && o.valid === true && o.unusual_activity === true) onWifiUnusual(o, at);
+  let wifiEvent = false;
+  if (o.kind === "wifi_trend" && o.valid === true) {
+    if (o.slot > 0) seenAp = true;
+    wifiEvent = wifiStep(o);
+    // Hotspot rows decide; the sum row only counts with old firmware that has no hotspot rows.
+    if (wifiEvent && (o.slot > 0 || !seenAp)) onWifiUnusual(o, at); else wifiEvent = false;
+  }
   if (o.exam_id != null && o.kind !== "exam" && st.exam !== "진행 중") { st.exam = "진행 중"; st.id = o.exam_id; }
   if (o.elapsed_ms != null) st.el = o.elapsed_ms;
   switch (o.kind) {
@@ -400,8 +439,9 @@ function handle(o) {
     case "wifi_trend": {
       const w = wifi[o.slot]; if (!w) break;
       w.last = o;
-      if (o.valid) { w.hist.push([o.count, o.unusual_activity, o.baseline]); if (w.hist.length > 150) w.hist.shift(); }
-      if (o.unusual_activity) { mark("warn"); log("Wi-Fi " + slotName(o.slot) + " 이상 활동: 프레임 " + o.count + "개 (기준보다 +" + Number(o.delta).toFixed(1) + ")", "warn"); }
+      const m = wm[o.slot];
+      if (o.valid) { w.hist.push([o.count, m.high, m.limit || 0]); if (w.hist.length > 150) w.hist.shift(); }
+      if (wifiEvent) { mark("warn"); log("Wi-Fi " + slotName(o.slot) + " 활동 증가: 3초 중앙값 " + m.level + " (기준 " + m.base + ", 감지선 " + m.limit + ")", "warn"); }
       break;
     }
     case "health": st.h = o; break;
@@ -475,10 +515,11 @@ function render() {
       el.innerHTML = "";
       const add = (label, val) => { el.append(label + " "); const b = document.createElement("b"); b.textContent = val; el.append(b); };
       add("프레임", o.count); add("BA", o.ba);
-      if (o.ready) { add("기준", Number(o.baseline).toFixed(1)); add("변화", (o.delta >= 0 ? "+" : "") + Number(o.delta).toFixed(1)); }
-      else el.append("기준값 수집 중");
-      if (o.unusual_activity) el.append("(이상 활동)");
-      el.className = "v" + (o.unusual_activity ? " warn" : "");
+      const m = wm[i];
+      if (m.base !== null) { add("기준", m.base); add("3초값", m.level); add("감지선", m.limit == null ? "-" : m.limit); }
+      else el.append("기준값 수집 중 " + m.learn.length + "/" + WIFI_RULE.learn);
+      if (m.high) el.append(m.armed ? "(상승 " + m.run + "/" + WIFI_RULE.hold + ")" : "(감지됨)");
+      el.className = "v" + (m.high ? " warn" : "");
     }
     spark("g" + i, w.hist);
   });
