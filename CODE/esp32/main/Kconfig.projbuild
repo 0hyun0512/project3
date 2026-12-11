@@ -12,6 +12,9 @@ config PROJECT3_TEST_SSID
 config PROJECT3_TEST_SSID2
     string "Second test hotspot SSID (optional, must be on the same channel)"
     default ""
+config PROJECT3_TEST_SSID3
+    string "Third test hotspot SSID (optional, same channel; ap line shown on USB console only)"
+    default ""
 config PROJECT3_AUTO_CHANNEL
     bool "At boot, scan and tune to the channel of hotspot 1 (else hotspot 2, else the channel above)"
     default y

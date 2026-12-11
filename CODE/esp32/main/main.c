@@ -14,7 +14,7 @@
 #include "freertos/task.h"
 #include "nvs_flash.h"
 
-enum { WINDOW_MS = 300, BUCKET_MS = 100, BUCKETS = WINDOW_MS / BUCKET_MS, CAPACITY = 12, MAX_REPORTS = 8, HOTSPOTS = 2 };
+enum { WINDOW_MS = 300, BUCKET_MS = 100, BUCKETS = WINDOW_MS / BUCKET_MS, CAPACITY = 12, MAX_REPORTS = 8, HOTSPOTS = 3, UART_AP_LINES = 2 };
 
 /* jiho 12/6 D-008: always-listen mode (menuconfig PROJECT3_ALWAYS_LISTEN, default y).
  * Promiscuous stays on; counters live in 100 ms buckets. On 'W'+grant the ESP replies at once with
@@ -33,6 +33,12 @@ enum { WINDOW_MS = 300, BUCKET_MS = 100, BUCKETS = WINDOW_MS / BUCKET_MS, CAPACI
  * PROJECT3_AUTO_CHANNEL (default y): one Wi-Fi scan at boot, tune to hotspot 1's channel (else 2's, else menuconfig). */
 #ifndef CONFIG_PROJECT3_TEST_SSID2
 #define CONFIG_PROJECT3_TEST_SSID2 ""
+#endif
+/* jiho 12/11 D-011: optional 3rd hotspot (PROJECT3_TEST_SSID3). Counted in rf_done and packet lines like the others.
+ * Its ap line (slot 3) goes to the USB console only: Zybo wifi_parse_ap() accepts slot 1..2 and would mark the
+ * whole report invalid on slot 3. Raise UART_AP_LINES to 3 once the Zybo side accepts slot 3. */
+#ifndef CONFIG_PROJECT3_TEST_SSID3
+#define CONFIG_PROJECT3_TEST_SSID3 ""
 #endif
 typedef struct {
     uint32_t timestamp;
@@ -55,6 +61,7 @@ static SemaphoreHandle_t permits;
 static Hotspot hotspots[HOTSPOTS] = {
     { .ssid = CONFIG_PROJECT3_TEST_SSID },
     { .ssid = CONFIG_PROJECT3_TEST_SSID2 },
+    { .ssid = CONFIG_PROJECT3_TEST_SSID3 },
 };
 static uint32_t salt;
 static portMUX_TYPE statistics_lock = portMUX_INITIALIZER_UNLOCKED;
@@ -197,7 +204,7 @@ static void monitor(void *unused) {
                         &hotspots[0].bssid[0], &hotspots[0].bssid[1], &hotspots[0].bssid[2],
                         &hotspots[0].bssid[3], &hotspots[0].bssid[4], &hotspots[0].bssid[5]);
     if (loaded == 6) hotspots[0].learned = true;
-    const bool configured = loaded == 6 || hotspots[0].ssid[0] || hotspots[1].ssid[0];
+    const bool configured = loaded == 6 || hotspots[0].ssid[0] || hotspots[1].ssid[0] || hotspots[2].ssid[0];
     if (ALWAYS && configured) {
         portENTER_CRITICAL(&statistics_lock);
         accepting = true;
@@ -302,7 +309,12 @@ static void monitor(void *unused) {
                      granted, h + 1, ap[h].learned ? "true" : "false", (unsigned long)ap[h].alias, ap[h].count, ap[h].data,
                      ap[h].ba, (unsigned long)ap[h].air);
 #endif
+#ifdef P3_SELF_TEST
             send_line(line);
+#else
+            if (h < UART_AP_LINES) send_line(line);
+            else fputs(line, stdout); // slot 3: USB console only (see D-011 note)
+#endif
         }
 #ifdef P3_SELF_TEST
         snprintf(line, sizeof line, "{\"kind\":\"rf_done\",\"grant\":%u,\"ok\":true,\"count\":%u,\"data\":%u,\"dropped\":%u,\"all\":%u,\"always\":%d}\n",
@@ -313,6 +325,14 @@ static void monitor(void *unused) {
 #endif
         send_line(line);
     }
+}
+
+/* true if two found hotspots are on different channels (ESP32 hears only one channel). */
+static bool different_channels(const int *channel) {
+    for (int a = 0; a < HOTSPOTS; ++a)
+        for (int b = a + 1; b < HOTSPOTS; ++b)
+            if (channel[a] && channel[b] && channel[a] != channel[b]) return true;
+    return false;
 }
 
 /* Boot scan (console only, Zybo UART untouched). Returns the channel to listen on. */
@@ -345,11 +365,12 @@ static int pick_channel(void) {
     int use = CONFIG_PROJECT3_CHANNEL;
     if (automatic && channel[0] >= 1 && channel[0] <= 13) use = channel[0];
     else if (automatic && channel[1] >= 1 && channel[1] <= 13) use = channel[1];
+    else if (automatic && channel[2] >= 1 && channel[2] <= 13) use = channel[2];
     for (int h = 0; h < HOTSPOTS; ++h)
         if (hotspots[h].ssid[0])
             printf("{\"kind\":\"scan\",\"slot\":%d,\"found\":%s,\"channel\":%d}\n", h + 1, channel[h] ? "true" : "false", channel[h]);
     printf("{\"kind\":\"scan\",\"listen\":%d,\"auto\":%s,\"same\":%s}\n", use, automatic ? "true" : "false",
-           (channel[0] && channel[1] && channel[0] != channel[1]) ? "false" : "true");
+           different_channels(channel) ? "false" : "true");
     return use;
 }
 

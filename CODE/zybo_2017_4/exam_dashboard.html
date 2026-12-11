@@ -128,21 +128,25 @@ canvas{position:absolute;inset:0;width:100%;height:100%;display:block}
 
 /* Primary decision indicator shares the top row with a secondary exam clock.
    Keep both in normal flow so the score never covers a graph or event record. */
-#fusion{grid-column:span 4;padding:18px 22px;min-height:210px}
-#fusion summary{cursor:pointer;display:flex;flex-direction:column;align-items:flex-start;gap:10px;color:var(--ink);font-size:18px;font-weight:600;list-style:none}
-#fusion summary::-webkit-details-marker{display:none}
-#fusion_value{font-size:clamp(64px,6.2vw,88px);font-weight:700;line-height:1;letter-spacing:-.04em;white-space:nowrap}
-#fusion_status{display:block;font-size:14px;color:var(--mut);margin-top:12px}
-#fusion small{display:block;font-size:12px;color:var(--mut);margin-top:5px}
-#fusion .explanation{font-size:13px;border-top:1px solid var(--ink-soft);margin-top:14px;padding-top:12px}
-#fusion_parts{margin:8px 0 0;padding-left:18px}
+#fusion{grid-column:span 4;padding:16px 20px;min-height:210px;display:flex;flex-direction:column;gap:8px}
+#fusion .fhead{display:flex;align-items:center;justify-content:space-between;gap:10px;color:var(--ink);font-size:18px;font-weight:600}
+.btn.catch{background:var(--bad);border-color:var(--bad);color:#fff;font-size:15px;padding:8px 14px}
+.btn.catch:hover{background:#a92420}
+#fusion .fscore{display:flex;align-items:baseline;gap:8px}
+#fusion_value{font-size:clamp(60px,5.8vw,84px);font-weight:700;line-height:1;letter-spacing:-.04em;white-space:nowrap}
+#fusion .of{font-size:18px;color:var(--mut)}
+#fusion_status{display:block;font-size:15px;font-weight:600;color:var(--mut)}
+#fusion small{display:block;font-size:12px;color:var(--mut)}
+.chips{display:flex;flex-wrap:wrap;gap:6px;margin:0;padding:0;list-style:none}
+.chips li{border:1.5px solid var(--ink-soft);border-radius:999px;padding:3px 10px;font-size:13px;color:var(--mut)}
+.chips li.on{border-color:var(--bad);background:var(--bad);color:#fff;font-weight:600}
+.latch{font-size:13px;font-weight:700;color:var(--bad);margin-left:8px}
 @media (max-width:1100px){
   .clock{grid-template-columns:1fr auto;gap:12px}.side{grid-column:1/-1;text-align:left}.side b{display:inline;margin-left:8px;font-size:16px}
 }
 @media (max-width:760px){
   #fusion,#exam{grid-column:1/-1}
   #fusion{min-height:0;padding:18px 20px}
-  #fusion summary{flex-direction:row;align-items:center;justify-content:space-between;gap:16px}
   #fusion_value{font-size:64px}
 }
 @media (max-width:640px){
@@ -151,7 +155,7 @@ canvas{position:absolute;inset:0;width:100%;height:100%;display:block}
   header{padding:12px}.tools{min-width:0;flex-basis:100%;gap:8px}.sep{display:none}
   .marks{padding:6px 16px 14px;overflow-x:auto}#tm,.scale{min-width:480px}
   .ap .v{overflow-wrap:anywhere}
-  #fusion summary{font-size:16px}#fusion_value{font-size:60px}
+  #fusion_value{font-size:60px}
 }
 </style>
 </head>
@@ -174,19 +178,12 @@ canvas{position:absolute;inset:0;width:100%;height:100%;display:block}
 </header>
 
 <main>
-<aside class="sheet" id="fusion" aria-label="세 센서 통합 의심 점수">
-  <details>
-  <summary title="클릭하면 산정 기준을 볼 수 있습니다"><span>통합 의심 점수 ⓘ</span><strong id="fusion_value" class="mut">—</strong></summary>
-  <div class="explanation">
-    최근 30초 이내, 센서별 최신 6개 유효 판정의 감지 비율을 합산합니다.
-    금속 20점 + 코일 40점 + Wi-Fi 이상 활동 40점.
-    세 센서 모두 최소 3개가 필요하며, 최신 보고가 10초 넘게 없거나 무효이면 판단을 보류합니다.
-    <ul id="fusion_parts"></ul>
-    <small>가중치는 시연용 초기값이며 실험 데이터로 보정해야 합니다. 여러 센서의 반응이 같은 기기에서 발생했음을 증명하지는 않습니다.</small>
-  </div>
-  </details>
-  <span id="fusion_status" role="status">측정 대기</span>
-  <small>규칙 기반 점수 · 부정행위 확률 아님</small>
+<aside class="sheet" id="fusion" aria-label="통합 의심 점수">
+  <div class="fhead"><span>통합 의심 점수</span><button id="breset" class="btn catch" title="고정된 감지와 점수를 모두 지웁니다">다른 냥이 잡기</button></div>
+  <div class="fscore"><strong id="fusion_value" class="mut">0</strong><span class="of">/ 100점</span></div>
+  <span id="fusion_status" role="status">감지 없음 · 센서 대기 중</span>
+  <ul id="fusion_parts" class="chips"></ul>
+  <small>한 번이라도 감지되면 그 센서는 고정 · 금속 20 + 코일 40 + Wi-Fi 40 · 규칙 기반 점수, 확률 아님</small>
 </aside>
   <section class="sheet" id="exam">
     <h2>시험 시간 <small>120분 기준</small></h2>
@@ -203,7 +200,7 @@ canvas{position:absolute;inset:0;width:100%;height:100%;display:block}
   </section>
 
   <section class="sheet sensor">
-    <h2>금속 센서 <small>STM32, UNO</small></h2>
+    <h2>금속 센서 <small>STM32, UNO</small><span id="m_latch" class="latch"></span></h2>
     <div class="body">
       <div class="verdict"><div class="bubble" id="m_bub"></div><b id="m_s" class="mut">대기</b></div>
       <div class="nums"><div>측정<b id="m_n0">0</b></div><div>유효<b id="m_n1">0</b></div><div>감지<b id="m_n2">0</b></div></div>
@@ -211,7 +208,7 @@ canvas{position:absolute;inset:0;width:100%;height:100%;display:block}
   </section>
 
   <section class="sheet sensor">
-    <h2>코일 센서 <small>PL 필터 에너지</small></h2>
+    <h2>코일 센서 <small>PL 필터 에너지</small><span id="c_latch" class="latch"></span></h2>
     <div class="body">
       <div class="verdict"><div class="bubble" id="c_bub"></div><b id="c_s" class="mut">대기</b></div>
       <div class="meter" title="가운데 선이 임계값"><i id="c_b"></i></div>
@@ -221,7 +218,7 @@ canvas{position:absolute;inset:0;width:100%;height:100%;display:block}
   </section>
 
   <section class="sheet" id="wifi">
-    <h2>Wi-Fi 활동 <small>파선은 기준값, 주황 점은 이상 활동</small></h2>
+    <h2>Wi-Fi 활동 <small>파선은 기준값, 주황 점은 이상 활동</small><span id="w_latch" class="latch"></span></h2>
     <div class="ap"><h3>합계<small>두 핫스팟</small></h3><div class="v" id="w0">-</div><div class="plot"><canvas id="g0"></canvas></div></div>
     <div class="ap"><h3>핫스팟 1</h3><div class="v" id="w1">-</div><div class="plot"><canvas id="g1"></canvas></div></div>
     <div class="ap"><h3>핫스팟 2</h3><div class="v" id="w2">-</div><div class="plot"><canvas id="g2"></canvas></div></div>
@@ -257,56 +254,37 @@ const st = {exam: "대기", id: null, el: null, h: null};
 let sen, wifi, err, marks;
 const N = n => Number(n).toLocaleString("ko-KR");
 
-// FUSION_MODEL_BEGIN: deterministic evidence index, never a probability model.
-const FUSION = Object.freeze({windowMs: 30000, staleMs: 10000, samples: 6, minimum: 3,
-  weights: Object.freeze({metal: 20, coil: 40, wifi: 40})});
-function newFusion() {
-  return {examId: null, endedAt: null, online: false, channels: Object.fromEntries(
-    Object.keys(FUSION.weights).map(key => [key, {samples: [], last: null}]))};
-}
-function recordFusion(model, key, valid, hit, at) {
-  const channel = model.channels[key];
-  if (!channel || model.endedAt !== null) return;
-  const usable = valid === true && typeof hit === "boolean";
-  channel.last = {at, valid: usable};
-  if (usable) channel.samples.push({at, hit});
-  channel.samples = channel.samples.filter(p => at - p.at <= FUSION.windowMs).slice(-FUSION.samples);
-}
-function evaluateFusion(model, at) {
-  const time = model.endedAt === null ? at : model.endedAt;
-  const parts = Object.entries(FUSION.weights).map(([key, weight]) => {
-    const c = model.channels[key];
-    const recent = c.samples.filter(p => time - p.at <= FUSION.windowMs);
-    const usable = c.last !== null && c.last.valid && time - c.last.at <= FUSION.staleMs;
-    const hits = recent.filter(p => p.hit).length;
-    return {key, weight, n: recent.length, hits, ready: usable && recent.length >= FUSION.minimum,
-      points: recent.length ? weight * hits / recent.length : 0};
-  });
-  const connected = model.online || model.endedAt !== null;
-  return {parts, value: connected && parts.every(p => p.ready)
-    ? Math.round(parts.reduce((sum, p) => sum + p.points, 0)) : null};
-}
-// FUSION_MODEL_END
-let fusion = newFusion();
+// LATCH_MODEL: a single valid detection latches that sensor (and its points)
+// until the "다른 냥이 잡기" button or a new exam start clears it.
+const WEIGHTS = Object.freeze({metal: 20, coil: 40, wifi: 40});
 const fusionNames = {metal: "금속", coil: "코일", wifi: "Wi-Fi"};
+let latch;
+function clearLatch() { latch = {metal: null, coil: null, wifi: null}; dirty = true; }
+clearLatch();
+const hms = () => { const n = new Date(); return [n.getHours(), n.getMinutes(), n.getSeconds()].map(v => String(v).padStart(2, "0")).join(":"); };
+function latchHit(key) {
+  if (!(key in latch) || latch[key]) return;
+  latch[key] = {time: hms()};
+  log(fusionNames[key] + " 감지 고정 (+" + WEIGHTS[key] + "점, 통합 " + fusionScore() + "점)", "bad");
+}
+const fusionScore = () => Object.keys(WEIGHTS).reduce((sum, k) => sum + (latch[k] ? WEIGHTS[k] : 0), 0);
 
 function renderFusion() {
-  const result = evaluateFusion(fusion, performance.now());
-  $("fusion_value").textContent = result.value === null ? "—" : result.value + "%";
-  $("fusion_value").className = result.value === null ? "mut" : result.value >= 70 ? "bad" : result.value >= 40 ? "warn" : "ok";
-  const missing = result.parts.filter(p => !p.ready).map(p => fusionNames[p.key]);
-  $("fusion_status").textContent = fusion.endedAt !== null
-    ? (result.value === null ? "종료 시점 · 측정 부족" : "종료 시점 점수")
-    : !fusion.online ? "연결 대기" : result.value === null
-      ? "판단 대기 · " + missing.join("·") + " 측정 확인"
-      : "최근 관측 기준 · 센서 3종 반영";
-  $("fusion_parts").replaceChildren(...result.parts.map(p => {
+  const v = fusionScore(), hits = Object.keys(WEIGHTS).filter(k => latch[k]);
+  $("fusion_value").textContent = v;
+  $("fusion_value").className = v === 0 ? "mut" : v >= 70 ? "bad" : "warn";
+  $("fusion_status").textContent = hits.length === 0 ? "감지 없음 · 센서 대기 중"
+    : hits.length === 3 ? "센서 3종 모두 감지 · 강한 의심"
+    : hits.map(k => fusionNames[k]).join("·") + " 감지됨";
+  $("fusion_status").className = hits.length === 0 ? "" : v >= 70 ? "bad" : "warn";
+  $("fusion_parts").replaceChildren(...Object.keys(WEIGHTS).map(k => {
     const li = document.createElement("li");
-    li.textContent = fusionNames[p.key] + ": " + (p.ready
-      ? p.hits + "/" + p.n + " 감지 → " + p.points.toFixed(1) + "/" + p.weight + "점"
-      : "유효 " + p.n + "개 · 최신 상태 확인 필요");
+    li.className = latch[k] ? "on" : "";
+    li.textContent = fusionNames[k] + " " + (latch[k] ? "+" + WEIGHTS[k] + " · " + latch[k].time : "0/" + WEIGHTS[k]);
     return li;
   }));
+  for (const [p, k] of [["m", "metal"], ["c", "coil"], ["w", "wifi"]])
+    $(p + "_latch").textContent = latch[k] ? "● 감지됨 (고정)" : "";
 }
 
 for (let i = 0; i < 120; i++) $("tm").appendChild(document.createElement("i"));
@@ -339,21 +317,10 @@ const fmt = ms => { const s = Math.max(0, Math.floor(ms / 1000)); return Math.fl
 const summary = o => Object.entries(o).map(([k, v]) => k + " " + v + "회").join(", ");
 
 function handle(o) {
-  const receivedAt = performance.now();
-  if (o.kind === "ready") { fusion = newFusion(); fusion.online = Boolean(writer); }
-  if (o.kind === "exam" && o.state === "running") {
-    fusion = newFusion(); fusion.examId = o.exam_id; fusion.online = Boolean(writer);
-  } else if (["sensor", "wifi_trend"].includes(o.kind)) {
-    // Old summary records must not restart or contaminate a completed exam.
-    if (o.exam_id != null && o.exam_id !== fusion.examId) {
-      fusion = newFusion(); fusion.examId = o.exam_id; fusion.online = Boolean(writer);
-    }
-    if (o.kind === "sensor") recordFusion(fusion, o.sensor, o.valid, o.hit, receivedAt);
-    if (o.kind === "wifi_trend" && o.slot === 0) {
-      // Aggregate and AP lines describe overlapping traffic: count only slot 0.
-      recordFusion(fusion, "wifi", o.valid === true && o.ready === true, o.unusual_activity, receivedAt);
-    }
-  } else if (o.kind === "exam" && o.state === "stopped") fusion.endedAt = receivedAt;
+  if (o.kind === "exam" && o.state === "running") clearLatch();
+  if (o.kind === "sensor" && o.valid === true && o.hit === true) latchHit(o.sensor);
+  // Any Wi-Fi row (sum or either hotspot) showing unusual activity latches Wi-Fi.
+  if (o.kind === "wifi_trend" && o.valid === true && o.unusual_activity === true) latchHit("wifi");
   if (o.exam_id != null && o.kind !== "exam" && st.exam !== "진행 중") { st.exam = "진행 중"; st.id = o.exam_id; }
   if (o.elapsed_ms != null) st.el = o.elapsed_ms;
   switch (o.kind) {
@@ -427,8 +394,8 @@ function render() {
 
   const m = sen.metal, c = sen.coil;
   const state = s => !s.last ? ["대기", "mut", ""] : s.last.hit ? ["감지", "bad", "bad"] : s.last.valid ? ["정상", "ok", "ok"] : ["측정 실패", "warn", "warn"];
-  for (const [p, s] of [["m", m], ["c", c]]) {
-    const [t, k, b] = state(s);
+  for (const [p, s, key] of [["m", m, "metal"], ["c", c, "coil"]]) {
+    const [t, k, b] = latch[key] ? ["감지됨", "bad", "bad"] : state(s);
     $(p + "_s").textContent = t; $(p + "_s").className = k; $(p + "_bub").className = "bubble " + b;
     $(p + "_n0").textContent = N(s.n); $(p + "_n1").textContent = N(s.v); $(p + "_n2").textContent = N(s.h);
     $(p + "_n2").className = s.h ? "bad" : "";
@@ -470,9 +437,7 @@ function render() {
 requestAnimationFrame(render);
 
 function ui(on) {
-  // A connection gap invalidates the live observation window, not just its label.
-  if (on) fusion = newFusion();
-  fusion.online = on; dirty = true;
+  dirty = true;
   ["bs", "be", "bd", "dl"].forEach(id => $(id).disabled = !on);
   $("bc").textContent = on ? "연결 해제" : "Zybo 연결";
   $("conn").textContent = on ? "연결됨 (115200 bps)" : "연결 안 됨 (Zybo는 COM11)";
@@ -512,6 +477,11 @@ $("bc").onclick = connect;
 $("bs").onclick = () => send("S");
 $("be").onclick = () => send("E");
 $("bd").onclick = () => send("D");
+$("breset").onclick = () => {
+  clearLatch();
+  sen.metal = {n: 0, v: 0, h: 0, last: null}; sen.coil = {n: 0, v: 0, h: 0, last: null, e: null};
+  log("다른 냥이 잡기: 감지 고정과 통합 점수를 0으로 초기화했어요", "ok");
+};
 $("dl").onchange = e => send(e.target.value);
 $("bl").onclick = () => {
   const a = document.createElement("a");
